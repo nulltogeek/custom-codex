@@ -23,7 +23,7 @@ The current Android and browser clients share a React Native interface and sessi
 - **Interactive work:** approvals, suggested answers and typed input when Codex
   asks questions, command activity, code formatting, and file diffs.
 - **Files and images:** uploads, image previews, and Open/Save actions for files
-  linked in Codex replies. Local chat downloads support files up to 100 MB.
+  linked in Codex replies. Chat uploads and local chat downloads support files up to 100 MB each.
 - **Project editing:** browse folders, search filenames, and edit UTF-8 files
   up to 256 KB, with revision checks to prevent overwriting newer changes.
 - **Accounts:** password login, optional registration, administrator user

@@ -146,7 +146,7 @@ class RpcClient(private val connectTimeoutMillis: Long = 20000, private val requ
         }
     }
     suspend fun upload(name: String, mimeType: String, bytes: ByteArray, progress: (Int) -> Unit = {}): Attachment = withContext(Dispatchers.IO) {
-        require(bytes.isNotEmpty() && bytes.size <= 20 * 1024 * 1024) { "Select a non-empty file up to 20 MB" }
+        require(bytes.isNotEmpty() && bytes.size <= MAX_UPLOAD_BYTES) { "Select a non-empty file up to 100 MB" }
         val body = object : RequestBody() {
             override fun contentType() = mimeType.toMediaType()
             override fun contentLength() = bytes.size.toLong()
@@ -171,7 +171,7 @@ class RpcClient(private val connectTimeoutMillis: Long = 20000, private val requ
                 override fun onResponse(call: Call, response: Response) {
                     continuation.resumeWith(runCatching { response.use {
                         if (it.code == 401) throw SessionExpiredException()
-                        if (!it.isSuccessful) throw IOException(if (it.code == 413) "File is larger than 20 MB" else "Attachment upload failed (HTTP ${it.code})")
+                        if (!it.isSuccessful) throw IOException(if (it.code == 413) "File is larger than 100 MB" else "Attachment upload failed (HTTP ${it.code})")
                         parseAttachment(WireJson.parseToJsonElement(it.body?.string() ?: "{}").jsonObject)
                     } })
                 }
@@ -206,7 +206,7 @@ class RpcClient(private val connectTimeoutMillis: Long = 20000, private val requ
                         val type = body.contentType()?.let { mime -> "${mime.type}/${mime.subtype}" }
                         require(type in setOf("image/png", "image/jpeg", "image/webp", "image/gif")) { "Image preview unavailable" }
                         require(body.contentLength() <= 20 * 1024 * 1024) { "Image preview unavailable" }
-                        body.byteStream().use { input -> readAttachmentBytes(input) }
+                        body.byteStream().use { input -> readAttachmentBytes(input, 20 * 1024 * 1024) }
                     } })
                 }
             })

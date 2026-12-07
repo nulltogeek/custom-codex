@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import { WebSocketServer } from 'ws';
 import { serveWebAsset } from './web-assets.mjs';
 import { sameBrowserOrigin, sessionCookie } from './browser-session.mjs';
-import { receiveUpload, serveUploadImage } from './uploads.mjs';
+import { MAX_UPLOAD, receiveUpload, serveUploadImage } from './uploads.mjs';
 import { serveAppUpdate, defaultUpdateDirectory } from './app-updates.mjs';
 import { chatFile } from './chat-files.mjs';
 import { workspaceFiles, receiveFileRequest } from './workspace-files.mjs';
@@ -247,7 +247,7 @@ export function createHost({ broker, token, authentication, port = 8787, bindAdd
     }
     if (req.url === '/v1/host') return reply(200, { name: hostname(), backendPid, backendVersion,
       user: session?.user, bridgeVersion: '2', runtimeMode, codexHome, configFile: join(codexHome, 'config.toml'), ready: broker.ready, epoch: broker.epoch,
-      capabilities: { ...context.capabilities, clientMessageReceipts: runtimeMode === 'desktop-companion', chatFiles: ['standalone','desktop-companion'].includes(runtimeMode), projectFiles: ['standalone','desktop-companion'].includes(runtimeMode), userManagement: runtimeMode !== 'desktop-companion' && session?.user?.role === 'admin', userDeletion: runtimeMode !== 'desktop-companion' && session?.user?.role === 'admin' && typeof authentication?.deleteUser === 'function', registration: Boolean(authentication?.signupEnabled), workspaceRoot: context.workspaceRoot ?? null, passwordChange: Boolean(authentication?.canChangePassword), attachments: true, appUpdates: true, maxUploadBytes: 20 * 1024 * 1024, mobileModes: runtimeMode === 'desktop-companion' ? ['codex'] : ['codex', 'chat'], accessModes: runtimeMode === 'desktop-companion' ? ['host'] : context.workspaceRoot ? ['host', 'ask', 'auto-review', 'read-only'] : ['host', 'ask', 'auto-review', 'read-only', 'full'] },
+      capabilities: { ...context.capabilities, clientMessageReceipts: runtimeMode === 'desktop-companion', chatFiles: ['standalone','desktop-companion'].includes(runtimeMode), projectFiles: ['standalone','desktop-companion'].includes(runtimeMode), userManagement: runtimeMode !== 'desktop-companion' && session?.user?.role === 'admin', userDeletion: runtimeMode !== 'desktop-companion' && session?.user?.role === 'admin' && typeof authentication?.deleteUser === 'function', registration: Boolean(authentication?.signupEnabled), workspaceRoot: context.workspaceRoot ?? null, passwordChange: Boolean(authentication?.canChangePassword), attachments: true, appUpdates: true, maxUploadBytes: MAX_UPLOAD, mobileModes: runtimeMode === 'desktop-companion' ? ['codex'] : ['codex', 'chat'], accessModes: runtimeMode === 'desktop-companion' ? ['host'] : context.workspaceRoot ? ['host', 'ask', 'auto-review', 'read-only'] : ['host', 'ask', 'auto-review', 'read-only', 'full'] },
       initialization: { resultReceived: Boolean(broker.initResult), notificationReceived: broker.desktopNotificationSeen, errorCode: broker.initializationError } });
     if (req.url === '/v1/projects') {
       try { return reply(200, context.readProjects ? await context.readProjects() : readProjects(codexHome, liveProjects())); }

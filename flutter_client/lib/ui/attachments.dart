@@ -29,7 +29,7 @@ class _AttachmentButtonState extends State<AttachmentButton> {
   Future<void> _attach() async {
     final session = widget.session;
     final maxBytes =
-        session.capabilities['maxUploadBytes'] as int? ?? 20 * 1024 * 1024;
+        session.capabilities['maxUploadBytes'] as int? ?? 100 * 1024 * 1024;
     setState(() => picking = true);
     try {
       final source = await showModalBottomSheet<_Source>(
@@ -67,7 +67,7 @@ class _AttachmentButtonState extends State<AttachmentButton> {
       for (final file in files) {
         if (!mounted) return;
         if (file.size <= 0 || file.size > maxBytes || file.readStream == null) {
-          session.show('Select a non-empty file of at most 20 MB.');
+          session.show('Select a non-empty file of at most ${maxBytes ~/ (1024 * 1024)} MB.');
           continue;
         }
         final buffer = BytesBuilder(copy: false);

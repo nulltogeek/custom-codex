@@ -79,7 +79,7 @@ async function attachmentThumbnail(buffer, mime) {
 
 async function readAndUploadFiles(files, params) {
   const limit =
-    workspaceSnapshot.capabilities.maxUploadBytes ?? 20 * 1024 * 1024;
+    workspaceSnapshot.capabilities.maxUploadBytes ?? 100 * 1024 * 1024;
   for (const file of files) {
     checkSelection(params);
     if (file.size === 0 || file.size > limit)

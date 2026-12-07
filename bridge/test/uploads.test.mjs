@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, statSync, readFileSync, readdirSync, writeFileSync, symlinkSync, openSync, closeSync, ftruncateSync } from 'node:fs';
+import { mkdtempSync, rmSync, statSync, readFileSync, readdirSync, writeFileSync, symlinkSync, openSync, closeSync, ftruncateSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -17,7 +17,7 @@ test('file uploads cannot select filesystem paths and text reaches model input',
   const stored = join(dir, file.id + '.md'); assert.deepEqual(readFileSync(stored), text);
   assert.equal(statSync(stored).mode & 0o777, 0o600); assert.equal(dirname(stored), dir);
   assert.throws(() => saveUpload(dir, Buffer.alloc(0), 'empty', 'text/plain'), /non-empty/);
-  assert.throws(() => saveUpload(dir, Buffer.alloc(MAX_UPLOAD + 1), 'large', 'text/plain'), /20 MB/);
+  assert.throws(() => saveUpload(dir, Buffer.alloc(MAX_UPLOAD + 1), 'large', 'text/plain'), /100 MB/);
 });
 
 test('images use native localImage input and binary documents retain their file reference', () => {
@@ -47,6 +47,33 @@ test('attachment endpoint requires login and enforces file limits before storing
     assert.equal((await fetch(url, { method: 'POST', headers, body: Buffer.alloc(MAX_UPLOAD + 1) })).status, 413);
     assert.equal(readdirSync(dir).length, 1);
   } finally { host.close(); }
+});
+
+test('100 MiB uploads succeed and an extra byte in a streamed body leaves no partial file', async t => {
+  const limit = 100 * 1024 * 1024;
+  const dir = mkdtempSync(join(tmpdir(), 'codex-upload-limit-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const host = createHost({ broker: new Broker({ upstream() {}, desktop() {} }), token: 'limit-token', port: 0, uploadDirectory: dir });
+  const base = `http://127.0.0.1:${await host.listen()}`;
+  t.after(() => host.close());
+  const headers = { Authorization: 'Bearer limit-token' };
+  const info = await (await fetch(base + '/v1/host', { headers })).json();
+  assert.equal(info.capabilities.maxUploadBytes, limit);
+  const block = Buffer.alloc(1024 * 1024, 0x61);
+  async function* body(extra) {
+    for (let offset = 0; offset < limit; offset += block.length) yield block;
+    if (extra) yield Buffer.from([1]);
+  }
+  const upload = extra => fetch(base + '/v1/attachments', { method: 'POST', headers, body: body(extra), duplex: 'half' });
+  const accepted = await upload(false);
+  assert.equal(accepted.status, 201);
+  const file = await accepted.json();
+  assert.equal(file.size, limit);
+  assert.equal(statSync(join(dir, file.id)).size, limit);
+  const rejected = await upload(true);
+  assert.equal(rejected.status, 413);
+  assert.match((await rejected.json()).error, /100 MB/);
+  assert.deepEqual(readdirSync(dir), [file.id]);
 });
 
 test('image previews authenticate and return existing uploaded image bytes with private response headers', async () => {

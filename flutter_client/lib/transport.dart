@@ -143,7 +143,7 @@ class Bridge {
       body: bytes,
       contentType: mime,
       headers: {'X-File-Name': Uri.encodeComponent(name)},
-      timeout: const Duration(minutes: 2),
+      timeout: const Duration(minutes: 15),
     );
     return jsonDecode(utf8.decode(response.bodyBytes)) as Json;
   }
