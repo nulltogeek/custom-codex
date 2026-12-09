@@ -17,7 +17,37 @@ export function projectDesktopItem(item) {
 }
 const failure=(message,code=-32601)=>Object.assign(new Error(message),{rpcCode:code});
 const activeStatus=status=>['inProgress','in-progress','running'].includes(status) ? 'inProgress' : status;
-const READ_METHODS = new Set(['thread/read','thread/list','model/list','account/read','account/rateLimits/read']);
+const HISTORY_PAGE_BYTES = 512 * 1024;
+
+function historyLimit(value) {
+  return Number.isSafeInteger(value) ? Math.min(100, Math.max(1, value)) : 20;
+}
+
+function desktopHistoryPage(history, cursor, requestedLimit, hasOlder = false) {
+  const turns = [...(history ?? [])].reverse();
+  let offset = Number(cursor ?? 0);
+  if (typeof cursor === 'string' && cursor.startsWith('turn:')) {
+    const index = turns.findIndex(turn => turn.id === cursor.slice(5));
+    if (index < 0) throw failure('Chat history changed. Reopen this chat to load earlier messages.', -32602);
+    offset = index + 1;
+  }
+  if (!Number.isSafeInteger(offset) || offset < 0) throw failure('Invalid history cursor', -32602);
+
+  const limit = historyLimit(requestedLimit);
+  const data = [];
+  let bytes = 0;
+  for (const turn of turns.slice(offset, offset + limit)) {
+    const size = Buffer.byteLength(JSON.stringify(turn));
+    // Keep complete turns, including the newest turn if it alone exceeds the target.
+    if (data.length && bytes + size > HISTORY_PAGE_BYTES) break;
+    data.push(turn);
+    bytes += size;
+  }
+  const last = data.at(-1);
+  return { data, nextCursor: last && (hasOlder || offset + data.length < turns.length) ? `turn:${last.id}` : null };
+}
+
+const READ_METHODS = new Set(['thread/read','thread/list','thread/items/list','thread/turns/list','model/list','account/read','account/rateLimits/read']);
 export function readOnlyDesktopReader(reader) {
   return (method,params) => {
     if (!READ_METHODS.has(method)) throw failure('Independent Desktop reader is read-only');
@@ -138,6 +168,37 @@ export async function createDesktopRuntime({reader,tools,codexHome=path.join(hom
     })};
   }
   async function readProjects(){const original=await projectReader(codexHome);const result={...original,assignments:{...original.assignments}};for(const [id,a] of Object.entries(aliases))if(a.realId&&result.assignments[a.realId]){result.assignments[id]=result.assignments[a.realId];delete result.assignments[a.realId];}return result;}
+  function watchThread(id, snapshot) {
+    watched.delete(id);
+    watched.set(id, Date.now());
+    if (watched.size > 6) {
+      const oldest = watched.keys().next().value;
+      watched.delete(oldest);
+      snapshots.delete(oldest);
+    }
+    snapshots.set(id, snapshot);
+  }
+
+  async function readNewestTurns(id, limit) {
+    const realId = nativeId(id);
+    if (!isThreadId(realId)) throw failure('Invalid chat id', -32602);
+    if (aliases[id] && !aliases[id].realId) return { data: [], nextCursor: null };
+    let page;
+    try {
+      page = await readerCall('thread/turns/list', {
+        threadId: realId, limit: historyLimit(limit), itemsView: 'full', sortDirection: 'desc',
+      });
+    } catch (error) {
+      // Older CLI readers still expose the whole transcript through thread/read.
+      if (error.rpcCode === -32601 ||
+          /requires paginated history|unknown method|unknown variant|not supported|unsupported|not materialized|no rollout/i.test(error.message)) return null;
+      throw error;
+    }
+    const thread = normalize({ id, turns: [...page.data].reverse(), status: await nativeStatus(id) }, id);
+    watchThread(id, { ...thread, watchFloor: page.nextCursor ? thread.turns[0]?.id : undefined });
+    return desktopHistoryPage(thread.turns, null, limit, Boolean(page.nextCursor));
+  }
+
   async function read(id,includeTurns=true,watch=true){
     if(aliases[id]&&!aliases[id].realId){const d=aliases[id];return {thread:{id,preview:'',createdAt:d.createdAt,updatedAt:d.createdAt,cwd:d.cwd??'',status:{type:'idle'},turns:[]},model:d.model??null};}
     if(!isThreadId(nativeId(id)))throw failure('Invalid chat id',-32602);
@@ -147,7 +208,7 @@ export async function createDesktopRuntime({reader,tools,codexHome=path.join(hom
     Object.assign(response.thread,chatOptions(id,response.thread,response));
     const unread=recent.get(id)?.isUnread;
     if(typeof unread==='boolean') response.thread.isUnread=unread;
-    if(watch&&includeTurns){watched.delete(id);watched.set(id,Date.now());if(watched.size>6){const first=watched.keys().next().value;watched.delete(first);snapshots.delete(first);}snapshots.set(id,response.thread);}
+    if (watch && includeTurns) watchThread(id, response.thread);
     return response;
   }
   const emit=(method,params)=>broker.receive({method,params});
@@ -237,7 +298,21 @@ export async function createDesktopRuntime({reader,tools,codexHome=path.join(hom
       }
       case 'thread/read':return read(id,params.includeTurns!==false);
       case 'thread/resume':checkOptions(params);return read(id,!params.excludeTurns);
-      case 'thread/turns/list':{const r=await read(id,true);const turns=[...(r.thread.turns??[])].reverse();const offset=Number(params.cursor??0);const limit=Math.min(100,Math.max(1,params.limit??20));return {data:turns.slice(offset,offset+limit),nextCursor:offset+limit<turns.length?String(offset+limit):null};}
+      case 'thread/items/list': {
+        const realId = nativeId(id);
+        if (!isThreadId(realId)) throw failure('Invalid chat id', -32602);
+        if (aliases[id] && !aliases[id].realId) return { data: [], nextCursor: null };
+        const page = await readerCall(method, { ...params, threadId: realId });
+        return { ...page, data: page.data.map(row => ({ ...row, item: projectDesktopItem(row.item) })) };
+      }
+      case 'thread/turns/list': {
+        if (params.cursor == null) {
+          const page = await readNewestTurns(id, params.limit);
+          if (page) return page;
+        }
+        const {thread} = await read(id, true);
+        return desktopHistoryPage(thread.turns, params.cursor, params.limit);
+      }
       case 'thread/start':{checkOptions(params);const id=randomUUID();const projects=await readProjects();const project=params.projectId?projects.projects.find(p=>p.id===params.projectId):null;const cwd=params.cwd??project?.rootPaths?.[0];if(params.projectId&&!project)throw failure('Choose a saved Desktop project',-32602);aliases[id]={state:'draft',createdAt:Math.floor(Date.now()/1000),...(cwd?{cwd}:{}),...(params.model?{model:params.model}:{})};persist();return read(id,true);}
       case 'turn/start':{
         const key=params.clientUserMessageId;
@@ -253,6 +328,34 @@ export async function createDesktopRuntime({reader,tools,codexHome=path.join(hom
   }
   const broker=new Broker({inbox,upstream(message){Promise.resolve(call(message.method,message.params)).then(result=>broker.receive({id:message.id,result}),error=>broker.receive({id:message.id,error:{code:error.rpcCode??-32002,message:error.message}}));return true;},desktop(){}});
   broker.initResult={userAgent:'Custom Codex Desktop companion'};broker.ready=true;broker.desktopNotificationSeen=true;
-  const timer=setInterval(async()=>{if(closed||polling)return;polling=true;try{await refreshRecent();if(!broker.clients.size)return;for(const [id] of watched){if(closed)break;try{const after=(await read(id,true,false)).thread;const before=snapshots.get(id);if(!closed&&before)diff(id,before,after);snapshots.set(id,after);}catch{/* Keep the last valid snapshot during transient reader errors. */}}}finally{polling=false;}},pollMs);timer.unref();
+  const timer = setInterval(async () => {
+    if (closed || polling) return;
+    polling = true;
+    try {
+      await refreshRecent();
+      if (!broker.clients.size) return;
+      for (const id of [...watched.keys()]) {
+        if (closed) break;
+        const before = snapshots.get(id);
+        try {
+          const {thread: after} = await read(id, true, false);
+          if (closed || !watched.has(id) || snapshots.get(id) !== before) continue;
+          if (before) {
+            const floor = before.watchFloor
+              ? (after.turns ?? []).findIndex(turn => turn.id === before.watchFloor)
+              : 0;
+            // The first page only seeded recent turns. Earlier history isn't a live update.
+            if (floor >= 0) diff(id, before, floor > 0 ? { ...after, turns: after.turns.slice(floor) } : after);
+          }
+          snapshots.set(id, after);
+        } catch {
+          // Keep the last valid snapshot during transient reader errors.
+        }
+      }
+    } finally {
+      polling = false;
+    }
+  }, pollMs);
+  timer.unref();
   return {broker,call,readHistory,readProjects,codexHome,backendVersion,runtimeMode:'desktop-companion',backendPid:process.pid,capabilities:{desktopDirectFollowups:true,desktopReadState:true,desktopDefaultModel:defaultModel,desktopDefaultEffort:defaultEffort},close(){if(closed)return;closed=true;clearInterval(timer);broker.ready=false;inbox.close();}};
 }

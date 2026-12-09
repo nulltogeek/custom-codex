@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { chatFile, chatFileReferences, localChatPath } from '../chat-files.mjs';
 
 test('chat file links support images, spaces, balanced parentheses, sandbox URLs and line suffixes', () => {
-  assert.deepEqual(chatFileReferences('![Image](sandbox:/tmp/a.png) [PDF](</tmp/My report.pdf>) [Code](src/a(b).kt:12)'),
+  assert.deepEqual(chatFileReferences('![Image]( sandbox:/tmp/a.png ) [PDF]( </tmp/My report.pdf>) [Code](src/a(b).kt:12)'),
     ['sandbox:/tmp/a.png', '/tmp/My report.pdf', 'src/a(b).kt:12']);
   assert.equal(localChatPath('sandbox:/tmp/My%20image.png', '/workspace'), '/tmp/My image.png');
   assert.equal(localChatPath('/workspace/main.py:12', '/workspace'), '/workspace/main.py');

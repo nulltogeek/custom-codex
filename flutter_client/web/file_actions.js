@@ -29,7 +29,13 @@
       const id = Array.from(crypto.getRandomValues(new Uint8Array(18)), b => b.toString(16).padStart(2, "0")).join("");
       return new Promise((resolve, reject) => {
         pending = {id, name, mime, bytes, preview, resolve, reject};
-        location.assign("/mobile/file-action?id=" + id);
+        try {
+          if (window.codexNativeFileAction) window.codexNativeFileAction(id);
+          else location.assign("/mobile/file-action?id=" + id);
+        } catch (error) {
+          pending = null;
+          reject(error);
+        }
       });
     }
     const canDisplay = preview && /^(application\/pdf|(?:video|audio)\/[a-z0-9.+-]+)$/i.test(mime);

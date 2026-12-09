@@ -34,6 +34,79 @@ class ChatRenderingTest {
         }
     }
 
+    @Test fun opensMarkdownLinkInAndroid() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val ctx = instrumentation.targetContext
+        val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)!!
+        ActivityScenario.launch<ReactWorkspaceActivity>(launch).use { scenario ->
+            val fixture = """(() => {
+                if (typeof workspaceSnapshot === "undefined" || !workspaceSnapshot ||
+                    workspaceSnapshot.starting || !nativePort) return false;
+                receiveWorkspaceState(JSON.stringify({...workspaceSnapshot,signedIn:true,accountId:"fixture",
+                    username:"Fixture",selected:{id:"fixture",title:"Link fixture"},entries:[
+                    {id:"reply",type:"agentMessage",text:"[مشاهدهٔ درخواست مقیسه](https://github.com/nulltogeek/custom-codex/pull/2)"}
+                ]}));
+                return true;
+            })()"""
+            val deadline = SystemClock.elapsedRealtime() + 20000
+            while (true) {
+                val evaluated = CountDownLatch(1)
+                var ready = false
+                scenario.onActivity { it.web.evaluateJavascript(fixture) { result ->
+                    ready = result == "true"
+                    evaluated.countDown()
+                } }
+                assertTrue(evaluated.await(3, TimeUnit.SECONDS))
+                if (ready) break
+                assertTrue("The chat fixture should initialize", SystemClock.elapsedRealtime() < deadline)
+                SystemClock.sleep(80)
+            }
+            val filter = android.content.IntentFilter(android.content.Intent.ACTION_VIEW).apply {
+                addDataScheme("https")
+                addDataAuthority("github.com", null)
+                addDataPath("/nulltogeek/custom-codex/pull/2", android.os.PatternMatcher.PATTERN_LITERAL)
+            }
+            val monitor = instrumentation.addMonitor(filter, null, true)
+            try {
+                val link = onView(withText("مشاهدهٔ درخواست مقیسه"))
+                val point = FloatArray(2)
+                val renderDeadline = SystemClock.elapsedRealtime() + 5000
+                while (true) {
+                    try {
+                        link.check { view, error ->
+                            if (error != null) throw error
+                            val text = view as TextView
+                            assertFalse(text.isTextSelectable)
+                            val position = IntArray(2).also(text::getLocationOnScreen)
+                            val layout = text.layout
+                            point[0] = position[0] + text.totalPaddingLeft +
+                                (layout.getPrimaryHorizontal(2) + layout.getPrimaryHorizontal(3)) / 2
+                            point[1] = position[1] + text.totalPaddingTop +
+                                (layout.getLineTop(0) + layout.getLineBottom(0)) / 2f
+                        }
+                        break
+                    } catch (e: androidx.test.espresso.NoMatchingViewException) {
+                        if (SystemClock.elapsedRealtime() >= renderDeadline) throw e
+                        SystemClock.sleep(60)
+                    }
+                }
+                val time = SystemClock.uptimeMillis()
+                for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
+                    val touch = android.view.MotionEvent.obtain(time, SystemClock.uptimeMillis(), action, point[0], point[1], 0)
+                    touch.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+                    try { instrumentation.sendPointerSync(touch) } finally { touch.recycle() }
+                }
+                val openDeadline = SystemClock.elapsedRealtime() + 3000
+                while (monitor.hits == 0 && SystemClock.elapsedRealtime() < openDeadline) {
+                    SystemClock.sleep(30)
+                }
+                assertTrue("The link should launch its exact HTTPS URL", instrumentation.checkMonitorHit(monitor, 1))
+            } finally {
+                instrumentation.removeMonitor(monitor)
+            }
+        }
+    }
+
     @Test fun savesCitedPdfAndBinaryFromAssistantReply() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val ctx = instrumentation.targetContext

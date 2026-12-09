@@ -1,18 +1,36 @@
 import BrandMark, { LiveDot, LoadingMark } from "./BrandMark";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { View, Text, Image, Pressable, ScrollView, Linking, Platform, useWindowDimensions } from "react-native";
+import { View, Text, Image, Pressable, ScrollView, Alert, Linking, Platform, useWindowDimensions } from "react-native";
 import { outputCitations } from "../../bridge/output-citations";
 import MarkdownIt from "markdown-it";
 import { common, createLowlight } from "lowlight";
 import { Label, Button, Card, Field, Row, Sheet, useColors } from "./ui";
-import { textDirection } from "./textDirection";
+import { plainText, textDirection } from "./textDirection";
 import dart from "highlight.js/lib/languages/dart";
 import dockerfile from "highlight.js/lib/languages/dockerfile";
 import { LiveCursor } from "./motion";
 import { copy } from "./connection";
 import { composerIcon } from "./composerIcons";
 
-const md = new MarkdownIt({ html: false, linkify: false, breaks: true });
+const md = new MarkdownIt({ html: false, linkify: true, breaks: true });
+md.linkify.set({ fuzzyLink: false, fuzzyEmail: false, fuzzyIP: false });
+const isWebLink = href => /^https?:\/\//i.test(href ?? "");
+const web = Platform.OS === "web";
+
+function inlineLink(href, fileLinks) {
+  if (isWebLink(href)) return web
+    ? { href, hrefAttrs: { target: "_blank", rel: "noopener noreferrer" } }
+    : { onPress: () => Linking.openURL(href).catch(() =>
+        Alert.alert("Could not open this link", href)) };
+  const download = fileLinks?.get(href);
+  return download ? { onPress: download } : null;
+}
+
+function canSelectInline(tokens, fileLinks) {
+  // Selectable Android Text handles touches itself, including taps on link spans.
+  return web || !tokens?.some(token => token.type === "link_open" &&
+    (isWebLink(token.attrGet("href")) || fileLinks?.has(token.attrGet("href"))));
+}
 const highlight = createLowlight({ ...common, dart, dockerfile });
 const syntaxColors = {
   keyword: "#d9a9fc",
@@ -166,67 +184,61 @@ function Code({ token, cursor }) {
     </View>
   );
 }
-function inline(tokens, c) {
-  let bold = 0,
-    em = 0,
-    link = null,
-    strike = 0;
-  return tokens.map((t, i) => {
+function inline(tokens, c, fileLinks) {
+  let bold = 0, em = 0, strike = 0, link;
+  const rendered = [];
+  for (const [i, t] of tokens.entries()) {
     switch (t.type) {
-      case "strong_open":
-        bold++;
-        return null;
-      case "strong_close":
-        bold--;
-        return null;
-      case "em_open":
-        em++;
-        return null;
-      case "em_close":
-        em--;
-        return null;
-      case "s_open":
-        strike++;
-        return null;
-      case "s_close":
-        strike--;
-        return null;
-      case "link_open":
-        link = t.attrGet("href");
-        return null;
+      case "strong_open": bold++; continue;
+      case "strong_close": bold--; continue;
+      case "em_open": em++; continue;
+      case "em_close": em--; continue;
+      case "s_open": strike++; continue;
+      case "s_close": strike--; continue;
+      case "link_open": {
+        const href = t.attrGet("href");
+        const action = inlineLink(href, fileLinks);
+        if (action) link = { action, role: isWebLink(href) ? "link" : "button", children: [] };
+        continue;
+      }
       case "link_close":
-        link = null;
-        return null;
-      case "softbreak":
-      case "hardbreak":
-        return "\n";
+        if (link) {
+          rendered.push(
+            <Text key={i} accessibilityRole={link.role}
+              accessibilityLabel={link.role === "button" ? "Download " + plainText(link.children) : undefined}
+              {...link.action}
+              style={{ color: c.accent, textDecorationLine: "underline" }}>
+              {link.children}
+            </Text>
+          );
+          link = undefined;
+        }
+        continue;
     }
-    const href = link && /^https?:\/\//i.test(link) ? link : null,
-      code = t.type === "code_inline";
-    return (
-      <Text
-        key={i}
-        style={{
+    const parts = link?.children ?? rendered;
+    if (t.type === "softbreak" || t.type === "hardbreak") {
+      parts.push("\n");
+    } else if (link && t.type === "text" && !bold && !em && !strike) {
+      parts.push(t.content);
+    } else {
+      const code = t.type === "code_inline";
+      parts.push(
+        <Text key={i} style={{
           fontWeight: bold ? "bold" : undefined,
           fontStyle: em ? "italic" : undefined,
           fontFamily: code ? "monospace" : undefined,
-          ...(code && { writingDirection: "ltr", ...(Platform.OS === "web" && { direction: "ltr", unicodeBidi: "isolate" }) }),
+          ...(code && { writingDirection: "ltr", ...(web && { direction: "ltr", unicodeBidi: "isolate" }) }),
           backgroundColor: code ? c.panel : undefined,
-          color: href ? c.accent : undefined,
-          textDecorationLine: href
-            ? "underline"
-            : strike
-              ? "line-through"
-              : undefined,
-        }}
-        onPress={href ? () => Linking.openURL(href).catch(() => {}) : undefined}
-      >
-        {t.content}
-      </Text>
-    );
-  });
+          textDecorationLine: strike ? "line-through" : undefined,
+        }}>
+          {t.content}
+        </Text>
+      );
+    }
+  }
+  return rendered;
 }
-function MarkdownTable({ rows, alignments, cursor }) {
+function MarkdownTable({ rows, alignments, cursor, fileLinks }) {
   const c = useColors();
   const { fontScale } = useWindowDimensions();
   const [availableWidth, setWidth] = useState(0);
@@ -257,9 +269,9 @@ function MarkdownTable({ rows, alignments, cursor }) {
                 <View key={col} role={web ? (r === 0 ? "columnheader" : "cell") : undefined}
                   style={{ width: minWidth + extra * weights[col] / totalWeight, paddingHorizontal: 10,
                     paddingVertical: 8, borderStartWidth: col > 0 ? 1 : 0, borderColor: c.border }}>
-                  <Label selectable style={{ fontWeight: r === 0 ? "700" : undefined,
+                  <Label selectable={canSelectInline(cell.children, fileLinks)} style={{ fontWeight: r === 0 ? "700" : undefined,
                     ...(alignments[col] && { textAlign: alignments[col] }) }}>
-                    {inline(cell.children || [], c)}
+                    {inline(cell.children || [], c, fileLinks)}
                     {r === rows.length - 1 && col === row.length - 1 && cursor}
                   </Label>
                 </View>
@@ -272,7 +284,7 @@ function MarkdownTable({ rows, alignments, cursor }) {
   );
 }
 
-export const Markdown = React.memo(function Markdown({ text, live = false, paused = false }) {
+export const Markdown = React.memo(function Markdown({ text, live = false, paused = false, fileLinks, color }) {
   const tokens = useMemo(() => md.parse(text || "", {}), [text]),
     c = useColors();
   const list = [],
@@ -342,7 +354,7 @@ export const Markdown = React.memo(function Markdown({ text, live = false, pause
         break;
       case "table_close":
         result.push(<MarkdownTable key={tableStart} rows={tableRows}
-          alignments={alignments} cursor={i === last ? caret : null} />);
+          alignments={alignments} cursor={i === last ? caret : null} fileLinks={fileLinks} />);
         tableRows = null;
         break;
       case "hr":
@@ -358,14 +370,14 @@ export const Markdown = React.memo(function Markdown({ text, live = false, pause
         result.push(
           <Label
             key={i}
-            selectable
+            selectable={canSelectInline(t.children, fileLinks)}
             variant={heading ? "heading" : undefined}
-            style={{ ...textDirection(t.content),
+            style={{ color, ...textDirection(t.content),
               paddingRight: textDirection(t.content).writingDirection === "rtl" ? (list.length + quote) * 10 : 0,
               paddingLeft: textDirection(t.content).writingDirection === "ltr" ? (list.length + quote) * 10 : 0 }}
           >
             {prefix}
-            {inline(t.children || [], c)}
+            {inline(t.children || [], c, fileLinks)}
             {i === last && caret}
           </Label>,
         );
@@ -429,6 +441,10 @@ function ReplyText({ entry, act, threadId }) {
     }
     return {text:(body + text.slice(offset)).trim(), paths:[...new Set(refs.map(ref => ref.path))]};
   }, [text]);
+  const fileLinks = useMemo(() => new Map((entry.files ?? []).flatMap((file, index) => {
+    if (!file.source) return [];
+    return [[md.normalizeLink(file.source), () => act("download", {item:entry.id, index})]];
+  })), [act, entry.files, entry.id]);
   function start() {
     if (!entry.streaming || held !== null || started.current !== null) return;
     started.current = Date.now();
@@ -443,7 +459,7 @@ function ReplyText({ entry, act, threadId }) {
   return (
     <View>
       <View onTouchStart={start} onTouchEnd={finish} onTouchCancel={finish}>
-        <Markdown text={output.text} live={entry.streaming || held !== null} paused={held !== null} />
+        <Markdown text={output.text} live={entry.streaming || held !== null} paused={held !== null} fileLinks={fileLinks} />
       </View>
       {output.paths.map(path => <DownloadFile key={path} filename={path.split("/").pop()} source={path} entry={entry} threadId={threadId}
         download={() => act("download", {item:entry.id, outputPath:path})} />)}
@@ -760,8 +776,8 @@ export function Message({ entry: e, threadId, preview, act, canAnswer, edit }) {
           )}
         </>
       ) : e.type === "userMessage" ? (
-        /(^|\n) {0,3}(`{3,}|~{3,})/.test(e.text) ? (
-          <Markdown text={e.text} />
+        /https?:\/\//i.test(e.text) || /(^|\n) {0,3}(`{3,}|~{3,})/.test(e.text) ? (
+          <Markdown text={e.text} color={c.userInk} />
         ) : (
           <Label selectable style={{ color: c.userInk }}>
             {e.text}

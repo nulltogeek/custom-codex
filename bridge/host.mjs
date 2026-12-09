@@ -5,6 +5,8 @@ import { readFileSync, writeFileSync, mkdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { homedir, hostname } from 'node:os';
 import { createRequire } from 'node:module';
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
 import { WebSocketServer } from 'ws';
 import { serveWebAsset } from './web-assets.mjs';
 import { sameBrowserOrigin, sessionCookie } from './browser-session.mjs';
@@ -13,6 +15,21 @@ import { serveAppUpdate, defaultUpdateDirectory } from './app-updates.mjs';
 import { chatFile } from './chat-files.mjs';
 import { workspaceFiles, receiveFileRequest } from './workspace-files.mjs';
 const require = createRequire(import.meta.url);
+const gzipCatalogue = promisify(gzip);
+const MIN_COMPRESSED_BYTES = 1024;
+
+function acceptsGzip(header) {
+  let wildcard = false;
+  for (const entry of (header ?? '').toLowerCase().split(',')) {
+    const [name, ...parameters] = entry.trim().split(';');
+    const quality = parameters.map(value => value.trim()).find(value => value.startsWith('q='));
+    const weight = quality === undefined ? 1 : Number(quality.slice(2));
+    const accepted = weight > 0 && weight <= 1;
+    if (name.trim() === 'gzip') return accepted;
+    if (name.trim() === '*') wildcard = accepted;
+  }
+  return wildcard;
+}
 
 export function pairingToken(path) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
@@ -113,6 +130,20 @@ export function createHost({ broker, token, authentication, port = 8787, bindAdd
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     const reply = (status, body) => { res.writeHead(status); res.end(JSON.stringify(body)); };
+    async function replyCatalogue(body) {
+      if (runtimeMode !== 'desktop-companion') return reply(200, body);
+      const json = JSON.stringify(body);
+      res.setHeader('Vary', 'Accept-Encoding');
+      if (!acceptsGzip(req.headers['accept-encoding']) || Buffer.byteLength(json) < MIN_COMPRESSED_BYTES) {
+        res.writeHead(200);
+        return res.end(json);
+      }
+      const compressed = await gzipCatalogue(json, { level: 3 });
+      if (!res.destroyed) {
+        res.writeHead(200, { 'Content-Encoding': 'gzip', 'Content-Length': compressed.length });
+        res.end(compressed);
+      }
+    }
     if (req.url === '/healthz' && req.method === 'GET' && !req.headers.origin) return reply(200, { ok: true });
     const passwordChange = req.url === '/v1/password';
     const browserLogin = req.url === '/v1/browser/login' || req.url === '/v1/browser/signup';
@@ -242,7 +273,15 @@ export function createHost({ broker, token, authentication, port = 8787, bindAdd
       catch { return reply(503, { error: 'Response monitoring is temporarily unavailable' }); }
     }
     if (url.pathname === '/v1/history') {
-      try { return reply(200, context.readHistory ? await context.readHistory(url.searchParams.get('archived') === 'true', url.searchParams.get('cursor'), url.searchParams.get('searchTerm') ?? '') : readHistory(codexHome, url.searchParams.get('archived') === 'true', url.searchParams.get('cursor'), url.searchParams.get('searchTerm') ?? '')); }
+      const archived = url.searchParams.get('archived') === 'true';
+      const cursor = url.searchParams.get('cursor');
+      const query = url.searchParams.get('searchTerm') ?? '';
+      try {
+        const history = context.readHistory
+          ? await context.readHistory(archived, cursor, query)
+          : readHistory(codexHome, archived, cursor, query);
+        return await replyCatalogue(history);
+      }
       catch { return reply(503, { error: 'Local history catalogue unavailable for this backend version' }); }
     }
     if (req.url === '/v1/host') return reply(200, { name: hostname(), backendPid, backendVersion,
@@ -250,13 +289,24 @@ export function createHost({ broker, token, authentication, port = 8787, bindAdd
       capabilities: { ...context.capabilities, clientMessageReceipts: runtimeMode === 'desktop-companion', chatFiles: ['standalone','desktop-companion'].includes(runtimeMode), projectFiles: ['standalone','desktop-companion'].includes(runtimeMode), userManagement: runtimeMode !== 'desktop-companion' && session?.user?.role === 'admin', userDeletion: runtimeMode !== 'desktop-companion' && session?.user?.role === 'admin' && typeof authentication?.deleteUser === 'function', registration: Boolean(authentication?.signupEnabled), workspaceRoot: context.workspaceRoot ?? null, passwordChange: Boolean(authentication?.canChangePassword), attachments: true, appUpdates: true, maxUploadBytes: MAX_UPLOAD, mobileModes: runtimeMode === 'desktop-companion' ? ['codex'] : ['codex', 'chat'], accessModes: runtimeMode === 'desktop-companion' ? ['host'] : context.workspaceRoot ? ['host', 'ask', 'auto-review', 'read-only'] : ['host', 'ask', 'auto-review', 'read-only', 'full'] },
       initialization: { resultReceived: Boolean(broker.initResult), notificationReceived: broker.desktopNotificationSeen, errorCode: broker.initializationError } });
     if (req.url === '/v1/projects') {
-      try { return reply(200, context.readProjects ? await context.readProjects() : readProjects(codexHome, liveProjects())); }
+      try { return await replyCatalogue(context.readProjects ? await context.readProjects() : readProjects(codexHome, liveProjects())); }
       catch { return reply(503, { error: 'Your project catalogue is temporarily unavailable' }); }
     }
     if (req.url === '/v1/snapshot') return reply(200, broker.snapshot());
     reply(404, { error: 'Not found' });
   });
-  const ws = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 }); let serial = 0;
+  const ws = new WebSocketServer({
+    noServer: true,
+    maxPayload: 16 * 1024 * 1024,
+    perMessageDeflate: runtimeMode === 'desktop-companion' ? {
+      serverNoContextTakeover: true,
+      clientNoContextTakeover: true,
+      threshold: MIN_COMPRESSED_BYTES,
+      concurrencyLimit: 4,
+      zlibDeflateOptions: { level: 3 },
+    } : false,
+  });
+  let serial = 0;
   server.on('upgrade', async (req, socket, head) => {
     if (req.url !== '/v1/rpc' || !authorized(req)) { socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n'); return; }
     try {

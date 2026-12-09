@@ -43,6 +43,10 @@ const assert = require("node:assert/strict");
   let advertised = require("../package.json").version;
   const historyCode = "Hi from **Codex**\n\n```jsx\nconst greeting = 'hello';\n```\n\n```\ndef greet(name):\n    return name\n```" +
     "\n\n| Expression | How to use it |\n| :--- | :---: |\n| **self-reliance** · vocabulary | Preparing their own meals can help teenagers develop self-reliance. |\n| **manage a budget** | A `budget` example with an escaped \\| pipe. |";
+  const externalUrl = "https://github.com/nulltogeek/custom-codex/pull/2";
+  const plainUrl = "https://workspace-links.test/open";
+  await page.context().route(url => [externalUrl, plainUrl].includes(url.href),
+    route => route.fulfill({ contentType: "text/plain", body: "External link opened" }));
   const reportName = "گزارش #1 100%.pdf", reportPath = "/tmp/" + reportName;
   const reportBytes = Buffer.from("%PDF-1.7\nfixture");
   const binaryBytes = Buffer.from([0, 255, 17, 42]);
@@ -53,16 +57,19 @@ const assert = require("node:assert/strict");
     projectId: "p",
     cwd: "/tmp/p",
   };
+  const initialInput = { type: "text", text: "Initial request\n" + plainUrl };
   const earlier = { id: "earlier", status: "completed", items: [] };
   const attached = { type: "localImage", path: "/uploads/example.png" };
   const command = "git status --short";
   const history = [earlier, { id: "t", status: "completed", items: [
-    { id: "first-input", type: "userMessage", content: [{ type: "text", text: "Initial request" }] },
+    { id: "first-input", type: "userMessage", content: [initialInput] },
     { id: "edit-input", type: "userMessage", content: [{ type: "text", text: "Original follow-up" }, attached] },
     { id: "cmd", type: "commandExecution", command, aggregatedOutput: "Sample output" },
-    { id: "reply", type: "agentMessage", text: historyCode + '\n\n:codex-file-citation{path="' + reportPath + '" purpose="output"}\n\n[Archive](archive.custom)' },
+    { id: "reply", type: "agentMessage", text: historyCode + "\n\nلینک [**مشاهدهٔ درخواست** مقیسه](" + externalUrl + ")" + '\n\n:codex-file-citation{path="' + reportPath + '" purpose="output"}\n\n[Archive](archive.custom)' },
   ] }];
   let wrongBoundary = true, editedTurns = 0, queuedSteers = 0;
+  let activeDesktopQuestion = false, verifiedDesktopAnswer = false;
+  const questionThread = "11111111-1111-4111-8111-111111111111";
   const calls = [];
   const inboxItem = {id:"outside-recent", title:"Completed report", time:1700000000000, serial:12, unread:1};
   let peer, sequence = 0, reconnectGate, uploadGate, replayCompletion = false;
@@ -92,6 +99,7 @@ const assert = require("node:assert/strict");
           user: { id: "1", username: "reader" },
           capabilities: {
             projectFiles: true,
+            ...(activeDesktopQuestion && {desktopDirectFollowups:true, clientMessageReceipts:true}),
             accessModes: ["host", "ask", "auto-review", "read-only"],
           },
         });
@@ -183,7 +191,9 @@ const assert = require("node:assert/strict");
           ] },
           "thread/loaded/list": { data: [] },
           "thread/read": {
-            thread: { ...thread, id: params?.threadId, turns: history },
+            thread: { ...thread, id: params?.threadId, turns: history,
+              ...(activeDesktopQuestion && params?.threadId === questionThread && {status:{type:"active"}}),
+            },
           },
           "thread/turns/list": {
             data: params?.threadId === "edited" && !wrongBoundary ? [earlier] : history.slice().reverse(),
@@ -202,8 +212,14 @@ const assert = require("node:assert/strict");
         editedTurns++;
         assert.equal(params.model, "other");
         assert.deepEqual(params.input, [
-          { type: "text", text: "Initial request" }, { type: "text", text: "Revised follow-up" }, attached,
+          initialInput, { type: "text", text: "Revised follow-up" }, attached,
         ]);
+      } else if (method === "turn/start" && params.threadId === questionThread) {
+        assert.equal(activeDesktopQuestion, true);
+        assert.equal(verifiedDesktopAnswer, false);
+        assert.deepEqual(params.input, [{type:"text", text:"Which format?\nPDF"}]);
+        assert.match(params.clientUserMessageId, /^[0-9a-f-]{36}$/);
+        verifiedDesktopAnswer = true;
       } else if (method === "turn/start") {
         assert.equal(params.model, "test");
         assert.equal(params.effort, "high");
@@ -468,6 +484,18 @@ const assert = require("node:assert/strict");
     await page.getByText("Hi from", { exact: false }).first().waitFor();
     await page.waitForFunction(() => workspaceSnapshot.canModel && workspaceSnapshot.selected?.id === "a");
     assert.deepEqual(await page.evaluate(() => [workspaceSnapshot.model, workspaceSnapshot.effort, workspaceSnapshot.access]), ["", "", "host"]);
+    for (const [label, url] of [["مشاهدهٔ درخواست مقیسه", externalUrl], [plainUrl, plainUrl]]) {
+      const link = page.getByRole("link", { name: label, exact: true });
+      assert.equal(await link.getAttribute("href"), url);
+      assert.equal(await link.getAttribute("rel"), "noopener noreferrer");
+      const [popup] = await Promise.all([page.waitForEvent("popup"), link.click()]);
+      await popup.waitForURL(url);
+      assert.equal(await popup.evaluate(() => window.opener), null);
+      await popup.close();
+    }
+    const [inlineFile] = await Promise.all([page.waitForEvent("download"), button("Download Archive").click()]);
+    assert.equal(inlineFile.suggestedFilename(), "archive.custom");
+    assert.deepEqual(await fs.readFile(await inlineFile.path()), binaryBytes);
     for (const [filename, source, expected] of [[reportName, reportPath, reportBytes], ["archive.custom", "archive.custom", binaryBytes]]) {
       const link = page.getByRole("link", {name:"Download " + filename, exact:true});
       await link.waitFor();
@@ -1064,7 +1092,7 @@ const assert = require("node:assert/strict");
     await button("Later").click();
     await button("Open navigation").click();
     await button("Settings").click();
-    const target = {id:"11111111-1111-4111-8111-111111111111", origin:new URL(page.url()).origin,
+    const target = {id:questionThread, origin:new URL(page.url()).origin,
       account:await page.evaluate(() => workspaceSnapshot.accountId ?? workspaceSnapshot.username)};
     const previousSelection = await page.evaluate(() => workspaceSnapshot.selected?.id);
     for (const changed of [{account:"different"}, {origin:"https://other.example"}, {id:"../../wrong"}]) {
@@ -1077,13 +1105,31 @@ const assert = require("node:assert/strict");
     await page.evaluate(params => window.codexDispatch("openNotification", params), target);
     await page.waitForFunction(id => workspaceSnapshot.selected?.id === id && !workspaceSnapshot.reading, target.id);
     await page.getByLabel("Message Codex", {exact:true}).waitFor();
+    activeDesktopQuestion = true;
+    advertised = require("../package.json").version;
+    await page.reload();
+    await page.waitForFunction(() => workspaceSnapshot?.connected && workspaceSnapshot.desktopDirectFollowups);
+    await page.evaluate(params => window.codexDispatch("openNotification", params), target);
+    await page.waitForFunction(id => workspaceSnapshot.selected?.id === id && !workspaceSnapshot.reading && workspaceSnapshot.active, target.id);
+    assert.equal(await page.evaluate(() => workspaceSnapshot.activeTurn), "");
+    const composer = page.getByLabel("Message Codex", {exact:true});
+    await composer.fill("Keep this draft");
+    event("item/completed", {threadId:target.id, turnId:"t", item:{
+      id:"older-async-question", type:"agentMessage", delivery:"async",
+      questions:[{title:"Which format?", options:["PDF","PNG"]}],
+    }});
+    await button("PDF").click();
+    await button("Send answers").click();
+    await page.getByText("Answer sent", {exact:true}).waitFor({timeout:5000});
+    assert.equal(verifiedDesktopAnswer, true);
+    assert.equal(await composer.inputValue(), "Keep this draft");
     await button("Open navigation").click();
     await button("Settings").click();
     await button("Sign out").click();
     await button("Sign out").last().click();
     await button("Sign in").waitFor();
     assert.deepEqual(errors, []);
-    assert.equal(calls.filter(method => method === "turn/start").length, 2);
+    assert.equal(calls.filter(method => method === "turn/start").length, 3);
     assert(calls.includes("write"));
     console.log(
       "PASS login, history, Markdown, model picker, project file edit, send, streaming, queue, blocking questions, attachments, five notification sounds, appearance and logout",

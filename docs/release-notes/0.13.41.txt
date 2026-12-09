@@ -1,0 +1,3 @@
+Open chat links in the browser and save chat files through the Android system picker.
+Allow answers to async chat questions while Codex Desktop is working. Restore downloads from paginated Desktop history.
+Load recent Desktop messages first and reduce the data used to open chats and project lists.

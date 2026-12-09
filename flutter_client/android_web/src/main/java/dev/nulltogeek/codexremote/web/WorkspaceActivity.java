@@ -70,7 +70,7 @@ public class WorkspaceActivity extends Activity {
                 Uri uri = request.getUrl();
                 boolean trusted = trustedOrigin(uri);
                 if (trusted && "/mobile/file-action".equals(uri.getPath()) && request.isForMainFrame()) {
-                    files.start(uri.getQueryParameter("id"));
+                    startFileAction(uri.getQueryParameter("id"));
                     return true;
                 }
                 if (trusted && "/mobile/check-update".equals(uri.getPath()) && request.isForMainFrame()) {
@@ -113,6 +113,7 @@ public class WorkspaceActivity extends Activity {
     }
 
     protected void pageReady(String url) { }
+    protected final void startFileAction(String id) { files.start(id); }
     protected final String configuredServerOrigin() { return SERVER.value(); }
     protected final String configuredSessionDocument(String html) { return SERVER.sessionDocument(html); }
     protected boolean allowNavigation(Uri uri) { return true; }

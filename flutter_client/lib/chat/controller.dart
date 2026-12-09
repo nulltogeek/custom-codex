@@ -1546,6 +1546,7 @@ class ChatController extends ChangeNotifier {
         id.isEmpty ||
         pending.isNotEmpty ||
         _answeredQuestions.contains(key) ||
+        live?.raw['delivery'] != 'async' ||
         live?.turn != item.turn ||
         jsonEncode(live?.raw['questions']) !=
             jsonEncode(item.raw['questions']) ||
@@ -1554,14 +1555,16 @@ class ChatController extends ChangeNotifier {
         'This question is no longer available to answer.',
       );
     }
-    if (active && (timeline.active.isEmpty || timeline.active != item.turn)) {
+    final steerActiveTurn = active && !desktopDirectFollowups;
+    if (steerActiveTurn &&
+        (timeline.active.isEmpty || timeline.active != item.turn)) {
       throw const BridgeException(
         'Wait for the current turn to finish before answering.',
       );
     }
     await _sendInput([
       {'type': 'text', 'text': reply},
-    ], expectedTurn: active ? item.turn : '');
+    ], expectedTurn: steerActiveTurn ? item.turn : '');
     if (threadId == id && !_disposed) {
       _answeredQuestions.add(key);
       _change();

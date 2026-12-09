@@ -8,7 +8,9 @@ const failure = (status, message) => Object.assign(Error(message), { status });
 export function chatFileReferences(text) {
   const found = []; const pattern = /!?\[[^\]\n]*\]\(/g; let match;
   while ((match = pattern.exec(text))) {
-    let index = pattern.lastIndex, start = index, depth = 1;
+    let index = pattern.lastIndex, depth = 1;
+    while (text[index] === ' ' || text[index] === '\t') index++;
+    const start = index;
     if (text[index] === '<') {
       const end = text.indexOf('>', index + 1);
       if (end >= 0 && text[end + 1] === ')') { found.push(text.slice(index + 1, end)); pattern.lastIndex = end + 2; }
@@ -20,7 +22,7 @@ export function chatFileReferences(text) {
       if (text[index] === ')') depth--;
       index++;
     }
-    if (!depth) { found.push(text.slice(start, index - 1)); pattern.lastIndex = index; }
+    if (!depth) { found.push(text.slice(start, index - 1).trim()); pattern.lastIndex = index; }
   }
   return found;
 }

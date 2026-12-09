@@ -353,7 +353,9 @@ class AsyncQuestionAction extends StatelessWidget {
       if (session.reading || session.stopping || session.uploading) {
         return 'Wait for the current action to finish before answering.';
       }
-      if (session.active && session.timeline.active != entry.turn) {
+      if (!session.desktopDirectFollowups &&
+          session.active &&
+          session.timeline.active != entry.turn) {
         return 'Another turn is running. Wait for it to finish before answering.';
       }
       if (session.sending) return 'A message is being sent. Try again shortly.';

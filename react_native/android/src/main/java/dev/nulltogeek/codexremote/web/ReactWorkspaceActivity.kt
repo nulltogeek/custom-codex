@@ -219,7 +219,11 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
         channel[0].setWebMessageCallback(object : WebMessagePort.WebMessageCallback() {
             override fun onMessage(port: WebMessagePort, message: WebMessage) {
                 val data = JSONObject(message.data ?: return)
-                if (data.has("completion")) {
+                if (data.has("fileAction")) {
+                    if (this@ReactWorkspaceActivity.port == port && !isDestroyed && web.url == engine) {
+                        startFileAction(data.optString("fileAction"))
+                    }
+                } else if (data.has("completion")) {
                     val completion = data.optJSONObject("completion") ?: return
                     if (responseNotifications.complete(completion, notificationState()) == ResponseAlertRoute.SOUND) {
                         playNotificationSound(completion.optString("sound").takeIf { it in ResponseAlertPolicy.sounds } ?: "chime")

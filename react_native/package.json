@@ -1,6 +1,6 @@
 {
   "name": "custom-codex-client",
-  "version": "0.13.40",
+  "version": "0.13.41",
   "private": true,
   "scripts": {
     "bundle:android": "react-native bundle --platform android --dev false --entry-file index.android.js --bundle-output build/android/index.android.bundle --max-workers 3",

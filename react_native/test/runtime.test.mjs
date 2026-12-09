@@ -90,3 +90,45 @@ test('a pending native completion cannot cross a logout or account switch', () =
   events.message({data:'fresh',ports:[{postMessage:value=>sent.push(JSON.parse(value))}]});
   assert.equal(sent.filter(item=>item.completion).length,0);
 });
+
+test('Android saves files through the origin-bound port and resolves or rejects the transfer', async () => {
+  const events = {}, sent = [], navigations = [];
+  const window = { addEventListener(name, fn) { events[name] = fn; }, dispatchEvent() {} };
+  const location = { pathname: '/mobile/session.html', assign: url => navigations.push(url) };
+  const context = vm.createContext({
+    window, location, document: { addEventListener() {} },
+    navigator: { userAgent: 'CustomCodexWeb/0.13.40 CustomCodexFiles/1' },
+    crypto: globalThis.crypto, btoa,
+  });
+  for (const file of ['../engine/runtime.js', '../../flutter_client/web/file_actions.js']) {
+    vm.runInContext(readFileSync(new URL(file, import.meta.url), 'utf8'), context);
+  }
+  const port = { postMessage: value => sent.push(JSON.parse(value)) };
+  events.message({ data: 'untrusted', ports: [port] });
+  assert.equal(window.codexNativeFileAction, undefined);
+  window.workspaceHandshake = 'one-time';
+  events.message({ data: 'one-time', ports: [port] });
+
+  const filename = 'گزارش.pdf';
+  const bytes = Uint8Array.from({ length: 49155 }, (_, i) => i % 256);
+  const saving = window.customCodexFile(filename, 'application/pdf', bytes, false);
+  const id = sent.pop().fileAction;
+  assert.match(id, /^[0-9a-f]{36}$/);
+  assert.deepEqual(navigations, []);
+  const metadata = window.codexFileTransfer.metadata(id);
+  assert.equal(metadata.name, filename);
+  assert.equal(metadata.mime, 'application/pdf');
+  assert.equal(metadata.size, bytes.length);
+  assert.equal(metadata.preview, false);
+  assert.equal(window.codexFileTransfer.metadata('wrong-id'), null);
+  const chunks = [0, 49152].map(offset => Buffer.from(window.codexFileTransfer.chunk(id, offset), 'base64'));
+  assert.deepEqual(Buffer.concat(chunks), Buffer.from(bytes));
+  await assert.rejects(window.customCodexFile(filename, 'application/pdf', bytes, false), /Finish the current file action/);
+  window.codexFileTransfer.finish(id, null);
+  await saving;
+  assert.equal(window.codexFileTransfer.metadata(id), null);
+
+  const failed = window.customCodexFile(filename, 'application/pdf', bytes, false);
+  window.codexFileTransfer.finish(sent.pop().fileAction, 'Could not save this file.');
+  await assert.rejects(failed, /Could not save this file/);
+});

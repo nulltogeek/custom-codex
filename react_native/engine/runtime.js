@@ -205,6 +205,7 @@ window.addEventListener("message", (event) => {
     return;
   delete window.workspaceHandshake;
   nativePort = event.ports[0];
+  window.codexNativeFileAction = id => nativePort.postMessage(JSON.stringify({ fileAction: id }));
   nativePort.onmessage = async ({ data }) => {
     const { id, op, params } = JSON.parse(data);
     try {
