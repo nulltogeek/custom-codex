@@ -88,10 +88,13 @@ export async function createDesktopRuntime({reader,tools,codexHome=path.join(hom
       recent.clear();
       for(const row of list) {
         const id=clientId(row.id);
-        recent.set(id,row);
         const old=previous.get(id);
-        if(old?.status?.type!==row.status?.type)
-          emit('thread/status/changed',{threadId:id,status:row.status});
+        // The list can say "active" without reporting the current approval flags.
+        if (row.status?.type==='active' && old?.status?.type==='active' && !Array.isArray(row.status.activeFlags))
+          row.status=old.status;
+        recent.set(id,row);
+        if(JSON.stringify(old?.status)!==JSON.stringify(row.status))
+          emit('thread/status/changed',{threadId:id,status:row.status,title:row.title});
         if(old?.isUnread!==row.isUnread && typeof row.isUnread==='boolean')
           emit('bridge/desktopReadState',{threadId:id,isUnread:row.isUnread});
       }
@@ -106,8 +109,15 @@ export async function createDesktopRuntime({reader,tools,codexHome=path.join(hom
       });
       await Promise.allSettled(changed.map(async row=>{
         const detail=await tools.json('read_thread',{threadId:row.id,turnLimit:5,maxOutputCharsPerItem:0});
+        if (closed) return;
+        const id=clientId(row.id);
+        const status=desktopChatStatus(detail.thread?.status);
+        if (recent.get(id)===row && status && JSON.stringify(status)!==JSON.stringify(row.status)) {
+          row.status=status;
+          emit('thread/status/changed',{threadId:id,status,title:row.title});
+        }
         for(const turn of (detail.turns??[]).slice().reverse())
-          if(turn.completedAt>=completionFloor) saveCompletion(clientId(row.id),turn,row.title);
+          if(turn.completedAt>=completionFloor) saveCompletion(id,turn,row.title);
         if(checkedForCompletion.size>=256)checkedForCompletion.delete(checkedForCompletion.keys().next().value);
         checkedForCompletion.set(row.id,row.updatedAt);
       }));

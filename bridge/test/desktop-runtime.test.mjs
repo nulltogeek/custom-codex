@@ -12,7 +12,7 @@ const native='11111111-1111-4111-8111-111111111111';
 const envelope=(text,id=randomUUID())=>({id,type:'functionCallOutput',namespace:'codex_app',name:'send_message_to_thread',output:`<codex_delegation><source_thread_id>${native}</source_thread_id><input>${text}</input></codex_delegation>`});
 async function fixture(t,{fail=false,delayEcho=false,unrelated=false,nativeSummaryStatus,nativePages=false}={}){
  const root=mkdtempSync(path.join(tmpdir(),'desktop-runtime-')),uploads=path.join(root,'uploads');mkdirSync(uploads,{mode:0o700});
- const state={threads:new Map([[native,{id:native,status:{type:'notLoaded'},turns:[{id:'old',status:'completed',items:[{id:'old-input',type:'userMessage',content:[{type:'text',text:'Hello'}]}]}]}]]),reads:[],sends:0,creates:0,status:'idle',queued:[]};
+ const state={threads:new Map([[native,{id:native,status:{type:'notLoaded'},turns:[{id:'old',status:'completed',items:[{id:'old-input',type:'userMessage',content:[{type:'text',text:'Hello'}]}]}]}]]),reads:[],sends:0,creates:0,status:nativeSummaryStatus??'idle',queued:[]};
  const add=(id,text)=>state.threads.get(id).turns.push({id:randomUUID(),status:'completed',items:[envelope(text),{id:randomUUID(),type:'agentMessage',text:'Reply'}]});
  const options={stateDirectory:root,uploadDirectory:uploads,pollMs:10,ackAttempts:1,
  reader:{async call(method,params){
@@ -93,6 +93,27 @@ test('Desktop string and object statuses reach the project catalogue, events, an
     assert.ok(frames.some(frame=>frame.message?.method==='thread/status/changed' &&
       frame.message.params.threadId===native && frame.message.params.status.type==='active'));
   }
+});
+
+test('recent Desktop polling announces approvals in an unopened chat and clears them after resolution',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:Date.now()});
+  const {runtime,state}=await fixture(t,{nativeSummaryStatus:'active'});
+  state.status={type:'active',activeFlags:['waitingOnApproval']};
+  const statuses=[];
+  runtime.broker.addClient('fixture',frame=>{
+    if (frame.message?.method==='thread/status/changed') statuses.push(frame.message.params.status);
+  });
+  runtime.broker.clients.get('fixture').subscribed=true;
+  const {data}=await runtime.readHistory();
+  assert.deepEqual(data[0].status,state.status);
+  assert.deepEqual(statuses.at(-1),state.status);
+  assert.deepEqual(state.reads,[]);
+
+  state.status={type:'active',activeFlags:[]};
+  t.mock.timers.tick(4100);
+  for(let attempt=0;statuses.length<3&&attempt<50;attempt++)
+    await new Promise(resolve=>setTimeout(resolve,5));
+  assert.deepEqual(statuses,[{type:'active'},{type:'active',activeFlags:['waitingOnApproval']},state.status]);
 });
 
 test('downloads a normalized file reference through the paginated Desktop reader', async t => {

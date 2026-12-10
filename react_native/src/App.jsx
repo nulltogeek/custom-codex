@@ -146,6 +146,16 @@ function Workspace({ s, request, act, report }) {
   const [page, G] = useState(s.selected ? "Conversation" : "Chats"),
     [menu, M] = useState(null),
     [drawer, D] = useState(false);
+  const [dismissedApprovals, setDismissedApprovals] = useState([]);
+  const approvalAlert = s.connected && (s.approvalAlerts || []).find(alert =>
+    !dismissedApprovals.includes(alert.key) &&
+    (page !== "Conversation" || s.selected?.id !== alert.id));
+  const approvalTitle = approvalAlert && (
+    approvalAlert.title ||
+    s.recent.find(chat => chat.id === approvalAlert.id)?.title ||
+    s.chats.find(chat => chat.id === approvalAlert.id)?.title ||
+    "Another chat"
+  );
   const [projectQuery, searchProjects] = useState("");
   const [sidebar, side] = useState(true),
     [query, Q] = useState(""),
@@ -200,13 +210,16 @@ function Workspace({ s, request, act, report }) {
     }
     G(to);
   }
-  function open(chat, inboxSerial) {
+  function showConversation() {
     restore.current = false;
     cancelSearch();
     stamp.current++;
     D(false);
     M(null);
     G("Conversation");
+  }
+  function open(chat, inboxSerial) {
+    showConversation();
     act("open", { id: chat.id, ...(inboxSerial && {inboxSerial}) });
   }
   function back() {
@@ -685,7 +698,30 @@ function Workspace({ s, request, act, report }) {
             </Button>
           </Row>
         )}
-        {content}
+        <View style={{ flex: 1, minHeight: 0 }}>
+          {content}
+          {!!approvalAlert && (
+            <View pointerEvents="box-none" style={{
+              position: "absolute", top: 8, left: 12, right: 12, alignItems: "flex-end", zIndex: 2,
+            }}>
+              <Card style={{ width: "100%", maxWidth: 360, borderColor: c.sectionBorder, elevation: 4 }}>
+                <Label variant="heading" accessibilityLiveRegion="polite">
+                  {approvalAlert.desktop ? "Approval needed in Codex Desktop" : "Approval needed"}
+                </Label>
+                <Label numberOfLines={2}>{approvalTitle}</Label>
+                <Row>
+                  <Button primary onPress={() => {
+                    showConversation();
+                    act("openApproval", { key: approvalAlert.key });
+                  }}>Open chat</Button>
+                  <Button quiet onPress={() => setDismissedApprovals(current =>
+                    [...current.slice(-127), approvalAlert.key]
+                  )}>Dismiss</Button>
+                </Row>
+              </Card>
+            </View>
+          )}
+        </View>
       </View>
       {drawer && !wide && (
         <Modal

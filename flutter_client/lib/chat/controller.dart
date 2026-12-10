@@ -112,6 +112,8 @@ class ChatController extends ChangeNotifier {
       !uncertain;
   // An empty turn ID means metadata confirmed activity before we saw a start.
   final _runningTurns = <String, String>{};
+  final _desktopApprovals = <String, Json>{};
+  int _desktopApprovalVersion = 0;
   Set<String>? _activityEventsDuringSync;
 
   Iterable<String> get runningChatIds sync* {
@@ -130,13 +132,49 @@ class ChatController extends ChangeNotifier {
   }
 
   bool get desktopDirectFollowups => capabilities['desktopDirectFollowups'] == true;
-  bool get desktopApprovalPending {
-    final status = object(selected?['status']);
+  static bool _waitingOnApproval(Json status) {
     final flags = status['activeFlags'];
-    return desktopDirectFollowups &&
-        status['type'] == 'active' &&
+    return status['type'] == 'active' &&
         flags is List &&
         flags.contains('waitingOnApproval');
+  }
+
+  bool get desktopApprovalPending {
+    return desktopDirectFollowups && _waitingOnApproval(object(selected?['status']));
+  }
+
+  List<Json> get approvalAlerts => [
+    ..._desktopApprovals.values,
+    for (final request in _pending.values)
+      if (const {
+        'item/commandExecution/requestApproval',
+        'item/fileChange/requestApproval',
+        'item/permissions/requestApproval',
+        'applyPatchApproval',
+        'execCommandApproval',
+      }.contains(request['method']) && str(object(request['params'])['threadId']).isNotEmpty)
+        {
+          'key': 'request:${request['requestId']}',
+          'id': object(request['params'])['threadId'],
+        },
+  ];
+
+  bool _trackDesktopApproval(String id, Json status, String title) {
+    if (!desktopDirectFollowups || id.isEmpty) return false;
+    final previous = _desktopApprovals[id];
+    if (_waitingOnApproval(status)) {
+      if (previous != null && (title.isEmpty || previous['title'] == title)) return false;
+      _desktopApprovals[id] = {
+        'key': previous?['key'] ?? 'desktop:${++_desktopApprovalVersion}',
+        'id': id,
+        'title': title,
+        'desktop': true,
+      };
+      return true;
+    }
+    // Older catalogue entries report "active" without any approval flags.
+    if (status['type'] == 'active' && status['activeFlags'] is! List) return false;
+    return _desktopApprovals.remove(id) != null;
   }
   bool get canSend => _canSubmit && (!active || desktopDirectFollowups) && pending.isEmpty;
   bool get canStop => !desktopDirectFollowups;
@@ -439,6 +477,7 @@ class ChatController extends ChangeNotifier {
     _pinOverrides = {};
     _chatDefaults = {};
     _runningTurns.clear();
+    _desktopApprovals.clear();
     _activityEventsDuringSync = null;
     _resetChatOptions();
     _pending.clear();
@@ -587,7 +626,11 @@ class ChatController extends ChangeNotifier {
       if (_connection != connection) return;
       final loaded = result['data'];
       if (loaded is! List) return;
-      for (final id in loaded.whereType<String>()) {
+      final ids = loaded.whereType<String>().toSet();
+      final approvalCount = _desktopApprovals.length;
+      _desktopApprovals.removeWhere((id, _) => !ids.contains(id) && !touched.contains(id));
+      if (_desktopApprovals.length != approvalCount) _change();
+      for (final id in ids) {
         if (_connection != connection) return;
         if (touched.contains(id)) continue;
         try {
@@ -596,11 +639,12 @@ class ChatController extends ChangeNotifier {
             'includeTurns': false,
           });
           if (_connection != connection) return;
-          final status = object(object(result['thread'])['status']);
-          if (!touched.contains(id) && status['type'] == 'active') {
-            _runningTurns[id] = '';
-            _change();
-          }
+          if (touched.contains(id)) continue;
+          final chat = object(result['thread']);
+          final status = object(chat['status']);
+          final approvalChanged = _trackDesktopApproval(id, status, str(chat['name']));
+          if (status['type'] == 'active') _runningTurns[id] = '';
+          if (status['type'] == 'active' || approvalChanged) _change();
         } on BridgeRpcException {
           // A loaded chat can close before its metadata is read.
         }
@@ -741,6 +785,11 @@ class ChatController extends ChangeNotifier {
     }
     final activityChanged =
         id.isNotEmpty && _updateRunningChat(id, method, params);
+    final approvalChanged = switch (method) {
+      'thread/status/changed' => _trackDesktopApproval(id, object(params['status']), str(params['title'])),
+      'thread/closed' => _desktopApprovals.remove(id) != null,
+      _ => false,
+    };
     if (method == 'turn/completed' && _queue.any((m) => m.thread == id)) {
       final status = object(params['turn'])['status'];
       if (status == 'failed' || status == 'interrupted') {
@@ -753,7 +802,7 @@ class ChatController extends ChangeNotifier {
       _scheduleQueue();
     }
     if (id.isEmpty || id != threadId || !_historyUpdates.contains(method)) {
-      if (activityChanged) _change();
+      if (activityChanged || approvalChanged) _change();
       return;
     }
     _historyEvents?.add(frame);
@@ -1187,6 +1236,7 @@ class ChatController extends ChangeNotifier {
         if (history != null && sequence > historySequence)
           timeline.apply(method, params);
       }
+      _trackDesktopApproval(id, object(selected?['status']), str(selected?['name']));
     } catch (error) {
       if (_selection == selection && _session == session) {
         if (error is SessionExpired) {

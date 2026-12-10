@@ -159,6 +159,7 @@ void emit() {
       'chats': s.visibleChats.map(summary).toList(),
       'inbox': s.inbox,
       'inboxUnread': s.inboxUnread,
+      'approvalAlerts': s.approvalAlerts,
       'inboxNext': s.inboxNext != null,
       'inboxLoading': s.inboxLoading,
       'inboxError': s.inboxError,
@@ -393,6 +394,10 @@ Future<Object?> execute(String operation, Json p) async {
       if (serial != null && s.signedIn && identical(s.bridge, api) && s.threadId == id && s.chatError == null && !s.reading) {
         await s.call('bridge/readInbox', {'threadId':id, 'serial':serial});
       }
+    case 'openApproval':
+      final alert = s.approvalAlerts.where((alert) => alert['key'] == p['key']).firstOrNull;
+      if (!s.connected || alert == null) throw StateError('This approval is no longer available.');
+      await s.openChat({'id': alert['id'], 'name': alert['title']});
     case 'openNotification':
       final id = str(p['id']);
       if (!s.signedIn || !s.connected || p['origin'] != s.bridge.origin ||
