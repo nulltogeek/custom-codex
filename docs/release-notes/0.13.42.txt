@@ -1,0 +1,2 @@
+See an approval pop-up while another chat or project is open. Tap Open chat to review the request.
+See when a chat on your connected Codex Desktop is waiting for approval.
