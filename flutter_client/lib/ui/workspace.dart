@@ -564,10 +564,14 @@ class _ConversationState extends State<_Conversation> {
             padding: EdgeInsets.only(top: 8, bottom: 4),
             child: Row(
               children: [
-                const _RunningChatRing(),
-                SizedBox(width: 9),
+                if (!c.desktopApprovalPending) ...[
+                  const _RunningChatRing(),
+                  const SizedBox(width: 9),
+                ],
                 Text(
-                  'Codex is working…',
+                  c.desktopApprovalPending
+                      ? 'Waiting for approval in Codex Desktop'
+                      : 'Codex is working…',
                   style: TextStyle(
                     color: context.colors.onSurfaceVariant,
                     fontSize: 13,

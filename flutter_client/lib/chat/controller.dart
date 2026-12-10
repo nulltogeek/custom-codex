@@ -130,6 +130,14 @@ class ChatController extends ChangeNotifier {
   }
 
   bool get desktopDirectFollowups => capabilities['desktopDirectFollowups'] == true;
+  bool get desktopApprovalPending {
+    final status = object(selected?['status']);
+    final flags = status['activeFlags'];
+    return desktopDirectFollowups &&
+        status['type'] == 'active' &&
+        flags is List &&
+        flags.contains('waitingOnApproval');
+  }
   bool get canSend => _canSubmit && (!active || desktopDirectFollowups) && pending.isEmpty;
   bool get canStop => !desktopDirectFollowups;
   String get effectiveModel => model.isNotEmpty

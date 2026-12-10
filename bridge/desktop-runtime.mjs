@@ -105,7 +105,7 @@ export async function createDesktopRuntime({reader,tools,codexHome=path.join(hom
           (row.updatedAt>=completionFloor && checkedForCompletion.get(row.id)!==row.updatedAt);
       });
       await Promise.allSettled(changed.map(async row=>{
-        const detail=await tools.json('read_thread',{threadId:row.id,turnLimit:5,itemLimit:1,maxOutputCharsPerItem:0});
+        const detail=await tools.json('read_thread',{threadId:row.id,turnLimit:5,maxOutputCharsPerItem:0});
         for(const turn of (detail.turns??[]).slice().reverse())
           if(turn.completedAt>=completionFloor) saveCompletion(clientId(row.id),turn,row.title);
         if(checkedForCompletion.size>=256)checkedForCompletion.delete(checkedForCompletion.keys().next().value);
@@ -131,7 +131,7 @@ export async function createDesktopRuntime({reader,tools,codexHome=path.join(hom
     const cached=statusCache.get(id);
     if(cached&&Date.now()-cached.at<1500)return cached.value;
     if(cached?.pending)return cached.pending;
-    const pending=tools.json('read_thread',{threadId:nativeId(id),includeTurns:false}).then(r=>{
+    const pending=tools.json('read_thread',{threadId:nativeId(id),turnLimit:1,maxOutputCharsPerItem:0}).then(r=>{
       const value=desktopChatStatus(r.thread?.status);
       if(!value||typeof value.type!=='string')throw failure('Desktop status is unavailable');
       statusCache.set(id,{at:Date.now(),value});return value;

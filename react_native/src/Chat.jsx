@@ -258,8 +258,10 @@ export default function Chat({ s, act, showPreview, request, report }) {
                     update={(id, retry = false) => chatAct("queue", {id, retry})} />}
                   {s.connected && s.active && !s.stopping && !s.uncertain && (
                     <View testID="working-status" style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 12, paddingVertical: 5, gap: 8 }}>
-                      <LiveDot pulse label="Codex is working" />
-                      <Label variant="small">Codex is working…</Label>
+                      {!s.desktopApprovalPending && <LiveDot pulse label="Codex is working" />}
+                      <Label variant="small">
+                        {s.desktopApprovalPending ? "Waiting for approval in Codex Desktop" : "Codex is working…"}
+                      </Label>
                     </View>
                   )}
                   {!s.selected?.archived && composer}

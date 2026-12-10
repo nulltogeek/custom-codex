@@ -31,7 +31,15 @@ async function fixture(t,{fail=false,delayEcho=false,unrelated=false,nativeSumma
    const turn=thread.turns.find(turn=>turn.id===params.turnId);
    return {data:turn.items.map(item=>({turnId:turn.id,item})),nextCursor:null};
  }},
- tools:{async json(name){if(name==='list_threads')return {threads:nativeSummaryStatus===undefined?[]:[{kind:'codex',hostId:'local',id:native,status:nativeSummaryStatus,isUnread:true}]};assert.equal(name,'read_thread');return {thread:{status:{type:state.status}}};},async targetForCwd(){return {type:'projectless'};},async createChat(_target,prompt){state.creates++;if(fail)throw Error('timeout');const id=randomUUID();state.threads.set(id,{id,status:{type:'idle'},turns:[]});add(id,prompt);return id;},async tool(name,args){state.sends++;assert.equal(name,'send_message_to_thread');if(fail)throw Error('timeout');if(unrelated)state.threads.get(args.threadId).turns[0].items.push({id:randomUUID(),type:'commandExecution',command:'pwd'});if(delayEcho)state.queued.push(()=>add(args.threadId,args.prompt));else add(args.threadId,args.prompt);return {success:true};}},
+ tools:{async json(name,args){
+   if(name==='list_threads')return {threads:nativeSummaryStatus===undefined?[]:[{kind:'codex',hostId:'local',id:native,status:nativeSummaryStatus,isUnread:true}]};
+   assert.equal(name,'read_thread');
+   assert.deepEqual(Object.keys(args).sort(), ['maxOutputCharsPerItem','threadId','turnLimit']);
+   assert.ok([1,5].includes(args.turnLimit));
+   assert.equal(args.maxOutputCharsPerItem,0);
+   const status=typeof state.status==='string' ? {type:state.status} : state.status;
+   return {thread:{status}};
+ },async targetForCwd(){return {type:'projectless'};},async createChat(_target,prompt){state.creates++;if(fail)throw Error('timeout');const id=randomUUID();state.threads.set(id,{id,status:{type:'idle'},turns:[]});add(id,prompt);return id;},async tool(name,args){state.sends++;assert.equal(name,'send_message_to_thread');if(fail)throw Error('timeout');if(unrelated)state.threads.get(args.threadId).turns[0].items.push({id:randomUUID(),type:'commandExecution',command:'pwd'});if(delayEcho)state.queued.push(()=>add(args.threadId,args.prompt));else add(args.threadId,args.prompt);return {success:true};}},
  historyReader:()=>({data:[...state.threads.values()].map(t=>structuredClone(t)),nextCursor:null}),projectReader:()=>({projects:[],assignments:{}}),
  };const runtime=await createDesktopRuntime(options);
  t.after(()=>{runtime.close();rmSync(root,{recursive:true,force:true});});return {runtime,state,root,uploads,options};
@@ -48,7 +56,25 @@ test('image native envelope is projected back to its original image input',async
 test('ambiguous delivery never retries, even for the same receipt',async t=>{const {runtime,state}=await fixture(t,{fail:true});const p=params();for(let n=0;n<2;n++)await assert.rejects(runtime.call('turn/start',p),e=>e.rpcCode===-32098);assert.equal(state.sends,1);});
 test('new native chat preserves its client alias and the first receipt across refresh',async t=>{const {runtime,state,root}=await fixture(t);const {thread}=await runtime.call('thread/start',{});const p={...params(),threadId:thread.id};await runtime.call('turn/start',p);const r=await runtime.call('thread/read',{threadId:thread.id});assert.equal(r.thread.id,thread.id);assert.equal(r.thread.turns[0].items[0].clientUserMessageId,p.clientUserMessageId);assert.equal(state.creates,1);const saved=JSON.parse(readFileSync(path.join(root,'desktop-aliases.json'),'utf8'));assert.ok(saved[thread.id].realId);});
 test('policy and untrusted images fail before delivery',async t=>{const {runtime,state}=await fixture(t);await assert.rejects(runtime.call('turn/start',{...params(),sandbox:'danger-full-access'}));await assert.rejects(runtime.call('turn/start',{...params(),input:[{type:'localImage',path:'/etc/passwd'}]}));assert.equal(state.sends,0);});
-test('native status is shown even when the independent reader reports notLoaded',async t=>{const {runtime,state}=await fixture(t);state.status='active';assert.equal((await runtime.call('thread/read',{threadId:native})).thread.status.type,'active');});
+test('native approval status survives when the independent reader reports notLoaded',async t=>{
+  t.mock.timers.enable({apis:['Date']});
+  const {runtime,state}=await fixture(t);
+  const frames=[];
+  runtime.broker.addClient('fixture',frame=>frames.push(frame));
+  runtime.broker.clients.get('fixture').subscribed=true;
+  state.status={type:'active',activeFlags:['waitingOnApproval']};
+  const {thread}=await runtime.call('thread/read',{threadId:native});
+  assert.deepEqual(thread.status,state.status);
+  assert.deepEqual(runtime.broker.snapshot().pendingRequests,[]);
+
+  state.status={type:'active',activeFlags:[]};
+  t.mock.timers.tick(1600);
+  for(let attempt=0;frames.length===0&&attempt<50;attempt++)
+    await new Promise(resolve=>setTimeout(resolve,5));
+  assert.deepEqual(frames.at(-1)?.message,{
+    method:'thread/status/changed',params:{threadId:native,status:state.status},
+  });
+});
 test('poll emits full projected messages and one completion',async t=>{const {runtime,state}=await fixture(t);const frames=[];runtime.broker.addClient('fixture',frame=>frames.push(frame));runtime.broker.clients.get('fixture').subscribed=true;await runtime.call('thread/read',{threadId:native});state.threads.get(native).turns.push({id:'new',status:'completed',items:[envelope('Phone')]});await new Promise(r=>setTimeout(r,60));const events=frames.filter(f=>f.type==='event').map(f=>f.message);assert.equal(events.filter(e=>e.method==='turn/completed').length,1);assert.ok(events.some(e=>e.method==='item/completed'&&e.params.item.type==='userMessage'));});
 
 test('receipt and duplicate-delivery protection survive a companion restart',async t=>{const {runtime,state,options}=await fixture(t);const p=params();await runtime.call('turn/start',p);runtime.close();const restarted=await createDesktopRuntime(options);t.after(()=>restarted.close());await restarted.call('turn/start',p);assert.equal(state.sends,1);assert.equal((await restarted.call('thread/read',{threadId:native})).thread.turns[1].items[0].clientUserMessageId,p.clientUserMessageId);});

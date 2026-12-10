@@ -68,7 +68,7 @@ const assert = require("node:assert/strict");
     { id: "reply", type: "agentMessage", text: historyCode + "\n\nلینک [**مشاهدهٔ درخواست** مقیسه](" + externalUrl + ")" + '\n\n:codex-file-citation{path="' + reportPath + '" purpose="output"}\n\n[Archive](archive.custom)' },
   ] }];
   let wrongBoundary = true, editedTurns = 0, queuedSteers = 0;
-  let activeDesktopQuestion = false, verifiedDesktopAnswer = false;
+  let activeDesktopQuestion = false, desktopApprovalWaiting = false, verifiedDesktopAnswer = false;
   const questionThread = "11111111-1111-4111-8111-111111111111";
   const calls = [];
   const inboxItem = {id:"outside-recent", title:"Completed report", time:1700000000000, serial:12, unread:1};
@@ -192,7 +192,9 @@ const assert = require("node:assert/strict");
           "thread/loaded/list": { data: [] },
           "thread/read": {
             thread: { ...thread, id: params?.threadId, turns: history,
-              ...(activeDesktopQuestion && params?.threadId === questionThread && {status:{type:"active"}}),
+              ...(activeDesktopQuestion && params?.threadId === questionThread && {
+                status:{type:"active", activeFlags:desktopApprovalWaiting ? ["waitingOnApproval"] : []},
+              }),
             },
           },
           "thread/turns/list": {
@@ -1106,12 +1108,20 @@ const assert = require("node:assert/strict");
     await page.waitForFunction(id => workspaceSnapshot.selected?.id === id && !workspaceSnapshot.reading, target.id);
     await page.getByLabel("Message Codex", {exact:true}).waitFor();
     activeDesktopQuestion = true;
+    desktopApprovalWaiting = true;
     advertised = require("../package.json").version;
     await page.reload();
     await page.waitForFunction(() => workspaceSnapshot?.connected && workspaceSnapshot.desktopDirectFollowups);
     await page.evaluate(params => window.codexDispatch("openNotification", params), target);
     await page.waitForFunction(id => workspaceSnapshot.selected?.id === id && !workspaceSnapshot.reading && workspaceSnapshot.active, target.id);
     assert.equal(await page.evaluate(() => workspaceSnapshot.activeTurn), "");
+    const desktopApproval = page.getByText("Waiting for approval in Codex Desktop", {exact:true});
+    await desktopApproval.waitFor();
+    assert.equal(await page.getByRole("progressbar", {name:"Codex is working"}).count(), 0);
+    desktopApprovalWaiting = false;
+    event("thread/status/changed", {threadId:target.id, status:{type:"active",activeFlags:[]}});
+    await desktopApproval.waitFor({state:"hidden"});
+    await page.getByText("Codex is working…", {exact:true}).waitFor();
     const composer = page.getByLabel("Message Codex", {exact:true});
     await composer.fill("Keep this draft");
     event("item/completed", {threadId:target.id, turnId:"t", item:{

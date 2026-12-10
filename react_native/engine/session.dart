@@ -185,6 +185,7 @@ void emit() {
       'canSteer': s.canSteer,
       'canStop': s.canStop,
       'desktopDirectFollowups': s.desktopDirectFollowups,
+      'desktopApprovalPending': s.desktopApprovalPending,
       'activeTurn': s.timeline.active,
       'canModel': s.canChangeModelOptions,
       'canMode': s.canChangeModeOrAccess,
