@@ -1,6 +1,9 @@
 // Runs at the production origin in a browser or the APK's bundled session document.
 let workspaceSnapshot = null;
 let nativePort = null;
+const nativeUploads = new Map();
+let nativeUploadId = 0;
+const previewLimit = 8 * 1024 * 1024;
 let pendingCompletions = [];
 const completionBelongsToSession = item => workspaceSnapshot?.signedIn &&
   item.origin === workspaceSnapshot.serverOrigin &&
@@ -77,13 +80,40 @@ async function attachmentThumbnail(buffer, mime) {
   }
 }
 
+async function streamAttachment(file, mime, limit) {
+  if (!file.url) {
+    const response = await fetch("/v1/attachments", {
+      method: "POST",
+      credentials: "same-origin",
+      redirect: "error",
+      headers: { "Content-Type": mime, "X-File-Name": encodeURIComponent(file.name) },
+      body: file,
+      signal: AbortSignal.timeout(60 * 60 * 1000),
+    });
+    return JSON.stringify({ status: response.status, body: await response.text() });
+  }
+  if (!nativePort) throw Error("Reconnect to the workspace.");
+  const id = ++nativeUploadId;
+  return new Promise((resolve, reject) => {
+    nativeUploads.set(id, { resolve, reject });
+    nativePort.postMessage(JSON.stringify({ uploadFile: { id, path: file.url, name: file.name, mime, limit } }));
+  });
+}
+
 async function readAndUploadFiles(files, params) {
   const limit =
+    workspaceSnapshot.capabilities.maxStreamingUploadBytes ??
     workspaceSnapshot.capabilities.maxUploadBytes ?? 100 * 1024 * 1024;
   for (const file of files) {
     checkSelection(params);
     if (file.size === 0 || file.size > limit)
       throw Error("Choose a non-empty file within the upload limit.");
+    const mime = file.type || file.mime || "application/octet-stream";
+    if (file.size < 0 || file.size > previewLimit) {
+      const error = await window.uploadWorkspaceStream(() => streamAttachment(file, mime, limit));
+      if (typeof error === "string") throw Error(error);
+      continue;
+    }
     let buffer;
     if (file.url) {
       const response = await fetch(file.url);
@@ -97,7 +127,7 @@ async function readAndUploadFiles(files, params) {
           const part = await reader.read();
           if (part.done) break;
           size += part.value.length;
-          if (size > limit) throw Error("The file exceeds the upload limit.");
+          if (size > previewLimit) throw Error("Couldn’t determine the selected file’s size. Choose it again.");
           chunks.push(part.value);
         }
       } finally {
@@ -108,7 +138,6 @@ async function readAndUploadFiles(files, params) {
     checkSelection(params);
     if (!buffer.byteLength || buffer.byteLength > limit)
       throw Error("Invalid attachment size.");
-    const mime = file.type || file.mime || "application/octet-stream";
     const thumbnail = await attachmentThumbnail(buffer, mime);
     checkSelection(params);
     const error = await window.uploadWorkspaceFile(
@@ -207,7 +236,14 @@ window.addEventListener("message", (event) => {
   nativePort = event.ports[0];
   window.codexNativeFileAction = id => nativePort.postMessage(JSON.stringify({ fileAction: id }));
   nativePort.onmessage = async ({ data }) => {
-    const { id, op, params } = JSON.parse(data);
+    const { id, op, params, uploadResult } = JSON.parse(data);
+    if (uploadResult) {
+      const wait = nativeUploads.get(uploadResult.id);
+      nativeUploads.delete(uploadResult.id);
+      if (uploadResult.error) wait?.reject(Error(uploadResult.error));
+      else wait?.resolve(JSON.stringify(uploadResult));
+      return;
+    }
     try {
       const value = await window.codexDispatch(op, params);
       nativePort.postMessage(

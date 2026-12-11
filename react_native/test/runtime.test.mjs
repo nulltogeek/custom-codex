@@ -132,3 +132,36 @@ test('Android saves files through the origin-bound port and resolves or rejects 
   window.codexFileTransfer.finish(sent.pop().fileAction, 'Could not save this file.');
   await assert.rejects(failed, /Could not save this file/);
 });
+
+test('Android streams a large selected file through the native port without reading it in JavaScript', async () => {
+  const events = {}, sent = [];
+  const window = {
+    addEventListener(name, fn) { events[name] = fn; },
+    dispatchEvent() {},
+    async uploadWorkspaceStream(transfer) {
+      assert.equal(JSON.parse(await transfer()).status, 201);
+    },
+  };
+  vm.runInNewContext(readFileSync(new URL('../engine/runtime.js', import.meta.url), 'utf8'), {
+    window, document: { addEventListener() {} }, location: { pathname: '/mobile/session.html' }, CustomEvent: class {},
+  });
+  const limit = 1024 ** 3;
+  window.receiveWorkspaceState(JSON.stringify({
+    signedIn:true, accountId:"owner", projectId:null, selected:{id:"chat"},
+    capabilities:{maxStreamingUploadBytes:limit},
+  }));
+  window.workspaceHandshake = 'fresh';
+  const port = {postMessage:value => sent.push(JSON.parse(value))};
+  events.message({data:'fresh',ports:[port]});
+  const params = {_account:"owner", _thread:"chat", projectId:null, files:[
+    {url:"/mobile/picked/document",name:"archive.zip",size:limit,mime:"application/zip"},
+  ]};
+  const picking = window.codexDispatch('pickedFiles', params);
+  const upload = sent.at(-1).uploadFile;
+  assert.deepEqual(upload,{id:1,path:"/mobile/picked/document",name:"archive.zip",mime:"application/zip",limit});
+  await port.onmessage({data:JSON.stringify({uploadResult:{id:1,status:201,body:"{}"}})});
+  await picking;
+  await assert.rejects(window.codexDispatch('pickedFiles', {
+    ...params, files:[{...params.files[0],size:limit+1}],
+  }), /upload limit/);
+});

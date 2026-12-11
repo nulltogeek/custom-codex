@@ -1,0 +1,1 @@
+Upload attachments up to 1 GB per file in chat on Android and the web. Large uploads stream without loading the whole file into app memory.

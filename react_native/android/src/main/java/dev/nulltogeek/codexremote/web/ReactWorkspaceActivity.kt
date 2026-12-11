@@ -26,8 +26,17 @@ import com.facebook.react.bridge.Promise
 import com.facebook.react.common.LifecycleState
 import com.facebook.react.modules.core.DefaultHardwareBackBtnHandler
 import com.facebook.react.modules.core.DeviceEventManagerModule
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -41,6 +50,7 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
     private val pending = mutableMapOf<Int, (JSONObject) -> Unit>()
     private val pasteGrants = mutableMapOf<Int, ContentInfoCompat>()
     private val documents = ConcurrentHashMap<String, Uri>()
+    private val uploadScope = MainScope()
     private var serial = 0
     private val origin = configuredServerOrigin()
     private val engine = "$origin/mobile/session.html"
@@ -223,6 +233,10 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
                     if (this@ReactWorkspaceActivity.port == port && !isDestroyed && web.url == engine) {
                         startFileAction(data.optString("fileAction"))
                     }
+                } else if (data.has("uploadFile")) {
+                    if (this@ReactWorkspaceActivity.port == port && !isDestroyed && web.url == engine) {
+                        uploadDocument(port, data.getJSONObject("uploadFile"))
+                    }
                 } else if (data.has("completion")) {
                     val completion = data.optJSONObject("completion") ?: return
                     if (responseNotifications.complete(completion, notificationState()) == ResponseAlertRoute.SOUND) {
@@ -394,6 +408,82 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
         }
     }
 
+    private fun uploadDocument(active: WebMessagePort, request: JSONObject) {
+        val id = request.getInt("id")
+        fun reply(result: JSONObject) {
+            if (!isDestroyed && port == active && web.url == engine)
+                active.postMessage(WebMessage(JSONObject().put("uploadResult", result.put("id", id)).toString()))
+        }
+        val uri = documents.remove(request.optString("path"))
+        if (uri == null) {
+            reply(JSONObject().put("error", "Choose the file again."))
+            return
+        }
+        val address = "$origin/v1/attachments"
+        val cookie = CookieManager.getInstance().getCookie(address)
+        val limit = request.optLong("limit").coerceIn(1, 1024L * 1024 * 1024)
+        val name = request.optString("name", "Attachment")
+        val mime = request.optString("mime").takeIf { it.matches(Regex("[A-Za-z0-9.+-]+/[A-Za-z0-9.+-]+")) }
+            ?: "application/octet-stream"
+        uploadScope.launch {
+            try {
+                if (cookie.isNullOrEmpty()) {
+                    reply(JSONObject().put("status", 401))
+                    return@launch
+                }
+                val result = withContext(Dispatchers.IO) {
+                    val connection = URL(address).openConnection() as HttpURLConnection
+                    try {
+                        connection.requestMethod = "POST"
+                        connection.instanceFollowRedirects = false
+                        connection.connectTimeout = 15000
+                        connection.readTimeout = 60000
+                        connection.doOutput = true
+                        connection.setChunkedStreamingMode(65536)
+                        connection.setRequestProperty("Origin", origin)
+                        connection.setRequestProperty("Cookie", cookie)
+                        connection.setRequestProperty("Content-Type", mime)
+                        connection.setRequestProperty("X-File-Name", Uri.encode(name))
+                        val buffer = ByteArray(65536)
+                        var size = 0L
+                        val file = contentResolver.openInputStream(uri) ?: error("Could not open the selected file.")
+                        // Abort the connection before closing the chunked request on a partial upload.
+                        file.use { input ->
+                            val output = connection.outputStream
+                            try {
+                                while (true) {
+                                    ensureActive()
+                                    val count = input.read(buffer)
+                                    if (count < 0) break
+                                    size += count
+                                    require(size <= limit) { "The file exceeds the upload limit." }
+                                    output.write(buffer, 0, count)
+                                }
+                                require(size > 0) { "Choose a non-empty file." }
+                                output.close()
+                            } catch (e: Exception) {
+                                connection.disconnect()
+                                throw e
+                            }
+                        }
+                        val status = connection.responseCode
+                        val body = if (status == 201) connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() } else ""
+                        JSONObject().put("status", status).put("body", body)
+                    } finally {
+                        connection.disconnect()
+                    }
+                }
+                reply(result)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IllegalArgumentException) {
+                reply(JSONObject().put("error", e.message ?: "Could not upload the file."))
+            } catch (_: Exception) {
+                reply(JSONObject().put("error", "Could not upload the file."))
+            }
+        }
+    }
+
     private fun send(active: WebMessagePort, op: String, params: JSONObject, finish: (JSONObject) -> Unit): Int {
         val id = ++serial
         active.postMessage(WebMessage(JSONObject().put("id", id).put("op", op).put("params", params).toString()))
@@ -428,6 +518,7 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
     override fun onBackPressed() { manager.onBackPressed() }
     override fun invokeDefaultOnBackPressed() { super.onBackPressed() }
     override fun onDestroy() {
+        uploadScope.cancel()
         notificationPermission?.reject("closed", "The workspace was closed.")
         notificationPermission = null
         soundPlayer?.release()

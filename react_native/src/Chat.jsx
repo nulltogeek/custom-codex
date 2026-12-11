@@ -296,7 +296,7 @@ export default function Chat({ s, act, showPreview, request, report }) {
       )}
       {(menu === "options" || menu === "access") && <ComposerPopover initial={menu === "access" ? "access" : "effort"} anchor={menu === "access" ? accessAnchor : modelAnchor} modelDisplay={modelDisplay} s={s} models={modelOptions} apply={chatAct} close={() => M("")} />}
       {menu === "attach" && <AttachmentPicker close={() => M("")} choose={attach}
-        maxBytes={s.capabilities.maxUploadBytes ?? 100 * 1024 * 1024} />}
+        maxBytes={s.capabilities.maxStreamingUploadBytes ?? s.capabilities.maxUploadBytes ?? 100 * 1024 * 1024} />}
     </View>
   );
 }

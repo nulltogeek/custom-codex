@@ -10,7 +10,7 @@ import { gzip } from 'node:zlib';
 import { WebSocketServer } from 'ws';
 import { serveWebAsset } from './web-assets.mjs';
 import { sameBrowserOrigin, sessionCookie } from './browser-session.mjs';
-import { MAX_UPLOAD, receiveUpload, serveUploadImage } from './uploads.mjs';
+import { MAX_BUFFERED_UPLOAD, MAX_UPLOAD, UPLOAD_REQUEST_TIMEOUT_MS, receiveUpload, serveUploadImage } from './uploads.mjs';
 import { serveAppUpdate, defaultUpdateDirectory } from './app-updates.mjs';
 import { chatFile } from './chat-files.mjs';
 import { workspaceFiles, receiveFileRequest } from './workspace-files.mjs';
@@ -121,7 +121,11 @@ export function createHost({ broker, token, authentication, port = 8787, bindAdd
   const defaults = { broker, codexHome, backendPid, backendVersion, runtimeMode, liveProjects, uploadDirectory };
   const uploadsInFlight = new Map(); let totalUploads = 0;
   const filesInFlight = new Map(); let totalFiles = 0;
-  const server = createServer(async (req, res) => {
+  const server = createServer({ requestTimeout: UPLOAD_REQUEST_TIMEOUT_MS }, async (req, res) => {
+    if (req.method !== 'POST' || req.url !== '/v1/attachments') {
+      const deadline = setTimeout(() => req.destroy(), 300000);
+      req.once('close', () => clearTimeout(deadline));
+    }
     if (webDirectory && authentication?.browserOrigin && !/^\/(?:v1|healthz)(?:[/?]|$)/.test(req.url)) {
       try { if (await serveWebAsset(req, res, webDirectory)) return; }
       catch { res.writeHead(503, { 'Cache-Control': 'no-store' }); res.end(); return; }
@@ -286,7 +290,7 @@ export function createHost({ broker, token, authentication, port = 8787, bindAdd
     }
     if (req.url === '/v1/host') return reply(200, { name: hostname(), backendPid, backendVersion,
       user: session?.user, bridgeVersion: '2', runtimeMode, codexHome, configFile: join(codexHome, 'config.toml'), ready: broker.ready, epoch: broker.epoch,
-      capabilities: { ...context.capabilities, clientMessageReceipts: runtimeMode === 'desktop-companion', chatFiles: ['standalone','desktop-companion'].includes(runtimeMode), projectFiles: ['standalone','desktop-companion'].includes(runtimeMode), userManagement: runtimeMode !== 'desktop-companion' && session?.user?.role === 'admin', userDeletion: runtimeMode !== 'desktop-companion' && session?.user?.role === 'admin' && typeof authentication?.deleteUser === 'function', registration: Boolean(authentication?.signupEnabled), workspaceRoot: context.workspaceRoot ?? null, passwordChange: Boolean(authentication?.canChangePassword), attachments: true, appUpdates: true, maxUploadBytes: MAX_UPLOAD, mobileModes: runtimeMode === 'desktop-companion' ? ['codex'] : ['codex', 'chat'], accessModes: runtimeMode === 'desktop-companion' ? ['host'] : context.workspaceRoot ? ['host', 'ask', 'auto-review', 'read-only'] : ['host', 'ask', 'auto-review', 'read-only', 'full'] },
+      capabilities: { ...context.capabilities, clientMessageReceipts: runtimeMode === 'desktop-companion', chatFiles: ['standalone','desktop-companion'].includes(runtimeMode), projectFiles: ['standalone','desktop-companion'].includes(runtimeMode), userManagement: runtimeMode !== 'desktop-companion' && session?.user?.role === 'admin', userDeletion: runtimeMode !== 'desktop-companion' && session?.user?.role === 'admin' && typeof authentication?.deleteUser === 'function', registration: Boolean(authentication?.signupEnabled), workspaceRoot: context.workspaceRoot ?? null, passwordChange: Boolean(authentication?.canChangePassword), attachments: true, appUpdates: true, maxUploadBytes: MAX_BUFFERED_UPLOAD, maxStreamingUploadBytes: MAX_UPLOAD, mobileModes: runtimeMode === 'desktop-companion' ? ['codex'] : ['codex', 'chat'], accessModes: runtimeMode === 'desktop-companion' ? ['host'] : context.workspaceRoot ? ['host', 'ask', 'auto-review', 'read-only'] : ['host', 'ask', 'auto-review', 'read-only', 'full'] },
       initialization: { resultReceived: Boolean(broker.initResult), notificationReceived: broker.desktopNotificationSeen, errorCode: broker.initializationError } });
     if (req.url === '/v1/projects') {
       try { return await replyCatalogue(context.readProjects ? await context.readProjects() : readProjects(codexHome, liveProjects())); }

@@ -4,7 +4,7 @@ import {homedir} from 'node:os';
 import { readFileSync, writeFileSync, renameSync, mkdirSync, lstatSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { Broker } from './broker.mjs';
-import { MAX_UPLOAD } from './uploads.mjs';
+import { MAX_BUFFERED_UPLOAD } from './uploads.mjs';
 import { ReplyInbox } from './reply-inbox.mjs';
 import { desktopChatList, desktopChatStatus, readDesktopChatOptions } from './desktop-chat-metadata.mjs';
 import {readHistory as localHistory} from './host.mjs';
@@ -232,7 +232,7 @@ export async function createDesktopRuntime({reader,tools,codexHome=path.join(hom
   }
   function prompt(input){const texts=[],images=[];for(const part of input??[]){if(part.type==='text')texts.push(part.text??'');else if(part.type==='localImage'){
     const filename=path.basename(part.path??'');const file=path.resolve(part.path??'');const root=realpathSync(uploadDirectory);const stat=lstatSync(file);
-    if(path.dirname(file)!==root||stat.isSymbolicLink()||!stat.isFile()||stat.uid!==process.getuid()||(stat.mode&0o077)!==0||!stat.size||stat.size>MAX_UPLOAD||!/^[0-9a-f-]{36}(\.[A-Za-z0-9]{1,12})?$/.test(filename))throw failure('Choose an image uploaded to this session',-32602);images.push({filename,path:file});
+    if(path.dirname(file)!==root||stat.isSymbolicLink()||!stat.isFile()||stat.uid!==process.getuid()||(stat.mode&0o077)!==0||!stat.size||stat.size>MAX_BUFFERED_UPLOAD||!/^[0-9a-f-]{36}(\.[A-Za-z0-9]{1,12})?$/.test(filename))throw failure('Choose an image uploaded to this session',-32602);images.push({filename,path:file});
   }else throw failure('This Desktop companion supports text and uploaded images',-32602);}
     const value=desktopMessageWithImages(texts.join('\n'),images);if(!value.trim())throw failure('Enter a message',-32602);return value;
   }

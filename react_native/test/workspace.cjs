@@ -126,6 +126,13 @@ const assert = require("node:assert/strict");
       }
       if (p === "/v1/attachments") {
         if (uploadGate) await uploadGate;
+        if (route.request().headers()["x-file-name"] === "large.bin") {
+          const bytes = route.request().postDataBuffer();
+          assert.equal(bytes.length, 9 * 1024 * 1024);
+          assert.equal(bytes[bytes.length - 1], 0x61);
+          return response({id:"large",name:"large.bin",mimeType:"application/octet-stream",
+            input:{type:"text",text:"Attached file: large.bin"}},201);
+        }
         if (route.request().headers()["content-type"] === "image/png") {
           assert.equal(route.request().postDataBuffer().subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
           return response({id:"pasted",name:"clipboard.png",mimeType:"image/png",input:{type:"localImage",path:"/uploads/clipboard.png"}});
@@ -879,6 +886,17 @@ const assert = require("node:assert/strict");
     await page.getByText('Attachment content',{exact:true}).waitFor();
     await button('Close').click();
     await button('Remove sample.txt').click();
+    await page.evaluate(() => {
+      const original = File.prototype.arrayBuffer;
+      File.prototype.arrayBuffer = function () {
+        if (this.name === "large.bin") throw new Error("Large uploads must use the File as the request body");
+        return original.call(this);
+      };
+    });
+    await button('Attach a file').click();
+    const [largeChooser] = await Promise.all([page.waitForEvent('filechooser'),button('Files').click()]);
+    await largeChooser.setFiles({name:'large.bin',mimeType:'application/octet-stream',buffer:Buffer.alloc(9 * 1024 * 1024, 0x61)});
+    await button('Remove large.bin').click();
     await page.evaluate(() => navigator.clipboard.writeText("Ordinary pasted text"));
     await prompt.fill("");
     await prompt.press("Control+v");

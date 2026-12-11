@@ -39,7 +39,7 @@ The transferred local service credential was stale. A credential from the workin
 2. Keep the same server URL, **https://codex.geeksun.ir**. No APK rebuild or URL change is required; current update assets are 0.7.24.
 3. Sign in again as `nulltogeek` using your current app password. Migration invalidated in-memory sessions while preserving the existing password hash. The old `initial-login.json` reference is obsolete; it was not copied or used to reset your password.
 
-Nginx allows 100 MiB request bodies on the exact `/v1/attachments` route and 21 MiB elsewhere. The upload location inherits the VPN access rules and proxy headers. Physical-phone sign-in after migration remains to be checked from the phone.
+Nginx allows 1 GiB request bodies on the exact `/v1/attachments` route and 21 MiB elsewhere. The upload route streams request bodies to the bridge with `proxy_request_buffering off` and inherits the VPN access rules and proxy headers.
 
 ## Checks and recovery
 

@@ -2134,7 +2134,14 @@ class ChatController extends ChangeNotifier {
     }
   }
 
-  Future<void> addAttachment(String name, String mime, Uint8List bytes, {String? thumbnail}) async {
+  Future<void> addAttachment(String name, String mime, Uint8List bytes, {String? thumbnail}) =>
+      attachUpload(() => bridge.upload(name, mime, bytes), previewBytes: bytes, thumbnail: thumbnail);
+
+  Future<void> attachUpload(
+    Future<Json> Function() upload, {
+    Uint8List? previewBytes,
+    String? thumbnail,
+  }) async {
     if (!signedIn) throw const BridgeException('Sign in to attach a file.');
     if (selected?['archived'] == true) {
       throw const BridgeException('Restore this chat before attaching a file.');
@@ -2150,7 +2157,7 @@ class ChatController extends ChangeNotifier {
     uploading = true;
     _change();
     try {
-      final result = await bridge.upload(name, mime, bytes);
+      final result = await upload();
       if (_disposed ||
           generation != _composerGeneration ||
           session != _session ||
@@ -2162,7 +2169,7 @@ class ChatController extends ChangeNotifier {
       }
       attachments = [
         ...attachments,
-        {...result, 'previewBytes': bytes, if (thumbnail != null) 'thumbnail': thumbnail},
+        {...result, if (previewBytes != null) 'previewBytes': previewBytes, if (thumbnail != null) 'thumbnail': thumbnail},
       ];
     } on SessionExpired catch (error) {
       if (_session == session) await _clear(error.message);

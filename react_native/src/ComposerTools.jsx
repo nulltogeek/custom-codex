@@ -98,7 +98,7 @@ export function AttachmentPicker({ close, choose, maxBytes }) {
           </Pressable>
         ))}
       </View>
-      <Label variant="muted">Up to {Math.round(maxBytes / (1024 * 1024))} MB per file</Label>
+      <Label variant="muted">Up to {maxBytes === 1024 ** 3 ? "1 GB" : Math.round(maxBytes / (1024 * 1024)) + " MB"} per file</Label>
     </Sheet>
   );
 }

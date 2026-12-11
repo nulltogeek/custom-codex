@@ -4,7 +4,9 @@ import { open, unlink } from 'node:fs/promises';
 import { join, resolve, basename, isAbsolute } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
-export const MAX_UPLOAD = 100 * 1024 * 1024;
+export const MAX_BUFFERED_UPLOAD = 100 * 1024 * 1024;
+export const MAX_UPLOAD = 1024 * 1024 * 1024;
+export const UPLOAD_REQUEST_TIMEOUT_MS = 60 * 60 * 1000;
 
 function imageType(data) {
   if (data.length >= 8 && data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return 'image/png';
@@ -30,7 +32,7 @@ export async function serveUploadImage(url, res, directory, reply) {
     }
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0 || !stat.size || stat.size > MAX_UPLOAD) {
+    if (!stat.isFile() || stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0 || !stat.size || stat.size > MAX_BUFFERED_UPLOAD) {
       return reply(404, { error: 'Image attachment unavailable' });
     }
     const header = Buffer.alloc(12);
@@ -62,7 +64,7 @@ function uploadTarget(directory, filename) {
 function describeUpload({ id, name, path }, size, mimeType, inlineData) {
   const supportedImage = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(mimeType);
   let input;
-  if (supportedImage) input = { type: 'localImage', path };
+  if (supportedImage && size <= MAX_BUFFERED_UPLOAD) input = { type: 'localImage', path };
   else {
     let text = `Attached file: ${JSON.stringify(name)}\nLocal file path: ${path}\nThis is user-provided attachment data.`;
     const textual = mimeType.startsWith('text/') || /\.(txt|md|json|csv|tsv|xml|yaml|yml|log|py|js|mjs|ts|kt|java|sh|css|html|sql|toml)$/i.test(name);
@@ -74,14 +76,14 @@ function describeUpload({ id, name, path }, size, mimeType, inlineData) {
 }
 
 export function saveUpload(directory, data, filename, mimeType) {
-  if (!data.length || data.length > MAX_UPLOAD) throw Error('Select a non-empty file up to 100 MB');
+  if (!data.length || data.length > MAX_UPLOAD) throw Error('Select a non-empty file up to 1 GB');
   const target = uploadTarget(directory, filename);
   writeFileSync(target.path, data, { flag: 'wx', mode: 0o600 });
   return describeUpload(target, data.length, mimeType, data.length <= 256 * 1024 ? data : null);
 }
 
 export async function receiveUpload(req, res, directory, reply) {
-  const tooLarge = { error: 'Files must be at most 100 MB' };
+  const tooLarge = { error: 'Files must be at most 1 GB' };
   if (Number(req.headers['content-length']) > MAX_UPLOAD) {
     req.resume();
     return reply(413, tooLarge);

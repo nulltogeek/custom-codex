@@ -21,6 +21,8 @@ external void publish(JSString json);
 external set command(JSFunction function);
 @JS('uploadWorkspaceFile')
 external set upload(JSFunction function);
+@JS('uploadWorkspaceStream')
+external set uploadStream(JSFunction function);
 
 final session = ChatController();
 const soundChoices = ['chime', 'bell', 'ripple', 'marimba', 'spark'];
@@ -564,6 +566,30 @@ void main() {
         bytes,
         thumbnail: thumbnail?.toDart,
       );
+      return null;
+    } catch (error) {
+      return error.toString().toJS;
+    }
+  })().toJS).toJS;
+  uploadStream = ((JSFunction transfer) => (() async {
+    try {
+      await session.attachUpload(() async {
+        final raw = await (transfer.callAsFunction() as JSPromise<JSString>).toDart;
+        final reply = object(jsonDecode(raw.toDart));
+        final status = reply['status'] as int?;
+        if (status == 401) throw const SessionExpired();
+        Json body = {};
+        try { body = object(jsonDecode(str(reply['body']))); } on FormatException { /* Proxy error page. */ }
+        if (status != 201) {
+          throw BridgeException(
+            status == 413 ? 'The file exceeds the upload limit.' :
+            str(body['error']).isNotEmpty ? str(body['error']) : 'Attachment upload failed.',
+          );
+        }
+        if (str(body['id']).isEmpty || object(body['input']).isEmpty)
+          throw const BridgeException('Unexpected attachment response.');
+        return body;
+      });
       return null;
     } catch (error) {
       return error.toString().toJS;

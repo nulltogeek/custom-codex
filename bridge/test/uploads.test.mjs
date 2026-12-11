@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { request } from 'node:http';
 import { mkdtempSync, rmSync, statSync, readFileSync, readdirSync, writeFileSync, symlinkSync, openSync, closeSync, ftruncateSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
-import { saveUpload, MAX_UPLOAD } from '../uploads.mjs';
+import { saveUpload, MAX_BUFFERED_UPLOAD, MAX_UPLOAD } from '../uploads.mjs';
 import { createHost } from '../host.mjs';
 import { Broker } from '../broker.mjs';
 
@@ -17,7 +18,6 @@ test('file uploads cannot select filesystem paths and text reaches model input',
   const stored = join(dir, file.id + '.md'); assert.deepEqual(readFileSync(stored), text);
   assert.equal(statSync(stored).mode & 0o777, 0o600); assert.equal(dirname(stored), dir);
   assert.throws(() => saveUpload(dir, Buffer.alloc(0), 'empty', 'text/plain'), /non-empty/);
-  assert.throws(() => saveUpload(dir, Buffer.alloc(MAX_UPLOAD + 1), 'large', 'text/plain'), /100 MB/);
 });
 
 test('images use native localImage input and binary documents retain their file reference', () => {
@@ -44,13 +44,20 @@ test('attachment endpoint requires login and enforces file limits before storing
     assert.equal(response.status, 201); assert.equal(response.headers.get('cache-control'), 'no-store');
     const attachment = await response.json(); assert.equal(attachment.name, 'notes file.txt'); assert.match(attachment.input.text, /test attachment content/);
     assert.equal((await fetch(url, { method: 'POST', headers, body: '' })).status, 400);
-    assert.equal((await fetch(url, { method: 'POST', headers, body: Buffer.alloc(MAX_UPLOAD + 1) })).status, 413);
+    const oversized = await new Promise((resolve, reject) => {
+      const req = request(url, { method: 'POST', headers: {
+        ...headers, 'Content-Length': MAX_UPLOAD + 1, Connection: 'close',
+      } }, response => { response.resume(); resolve(response.statusCode); });
+      req.on('error', reject);
+      req.end();
+    });
+    assert.equal(oversized, 413);
     assert.equal(readdirSync(dir).length, 1);
   } finally { host.close(); }
 });
 
-test('100 MiB uploads succeed and an extra byte in a streamed body leaves no partial file', async t => {
-  const limit = 100 * 1024 * 1024;
+test('1 GiB uploads succeed and an extra byte in a streamed body leaves no partial file', async t => {
+  const limit = 1024 * 1024 * 1024;
   const dir = mkdtempSync(join(tmpdir(), 'codex-upload-limit-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const host = createHost({ broker: new Broker({ upstream() {}, desktop() {} }), token: 'limit-token', port: 0, uploadDirectory: dir });
@@ -58,7 +65,8 @@ test('100 MiB uploads succeed and an extra byte in a streamed body leaves no par
   t.after(() => host.close());
   const headers = { Authorization: 'Bearer limit-token' };
   const info = await (await fetch(base + '/v1/host', { headers })).json();
-  assert.equal(info.capabilities.maxUploadBytes, limit);
+  assert.equal(info.capabilities.maxUploadBytes, MAX_BUFFERED_UPLOAD);
+  assert.equal(info.capabilities.maxStreamingUploadBytes, limit);
   const block = Buffer.alloc(1024 * 1024, 0x61);
   async function* body(extra) {
     for (let offset = 0; offset < limit; offset += block.length) yield block;
@@ -72,7 +80,7 @@ test('100 MiB uploads succeed and an extra byte in a streamed body leaves no par
   assert.equal(statSync(join(dir, file.id)).size, limit);
   const rejected = await upload(true);
   assert.equal(rejected.status, 413);
-  assert.match((await rejected.json()).error, /100 MB/);
+  assert.match((await rejected.json()).error, /1 GB/);
   assert.deepEqual(readdirSync(dir), [file.id]);
 });
 
@@ -116,7 +124,7 @@ test('image previews reject traversal, symlinks, unknown names, nonimages and ov
   const document = saveUpload(dir, Buffer.from('<svg>private document</svg>'), 'fake.png', 'image/png');
   const oversized = join(dir, randomUUID() + '.jpg');
   const fd = openSync(oversized, 'wx', 0o600);
-  try { ftruncateSync(fd, MAX_UPLOAD + 1); } finally { closeSync(fd); }
+  try { ftruncateSync(fd, MAX_BUFFERED_UPLOAD + 1); } finally { closeSync(fd); }
   const host = createHost({ broker: new Broker({ upstream() {}, desktop() {} }), token: 'confined-token', port: 0, uploadDirectory: dir });
   const port = await host.listen(), base = `http://127.0.0.1:${port}/v1/attachments/image`;
   const headers = { Authorization: 'Bearer confined-token' };

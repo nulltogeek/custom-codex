@@ -25,4 +25,4 @@ gradle_args=()
 if [[ "$CODEX_GOOGLE_CDN" == 1 ]]; then gradle_args+=(-PcodexGoogleCdn=true); fi
 ./gradlew "${gradle_args[@]}" :reactNativeApk:testDebugUnitTest :reactNativeApk:lintRelease :reactNativeApk:assembleDebug :reactNativeApk:assembleRelease
 cp "$client/android/build/outputs/apk/release/reactNativeApk-release.apk" artifacts/custom-codex-react-native.apk
-node scripts/publish-app-update.mjs docs/release-notes/0.13.42.txt --react-native
+node scripts/publish-app-update.mjs docs/release-notes/0.13.43.txt --react-native

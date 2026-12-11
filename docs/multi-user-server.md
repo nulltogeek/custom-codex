@@ -56,7 +56,7 @@ recovery](user-runtime-login-recovery.md).
 
 The default limits are 100 registered accounts (including the administrator) and eight concurrent private runtimes. Each container is limited to one CPU, 1 GiB RAM, and 128 processes. The pool reclaims disconnected, idle runtimes without pending requests, approvals, or active turns after ten minutes, or earlier when a new user needs a full pool's idle slot. Saved history/workspaces survive runtime eviction. Requests fail clearly if every runtime slot is busy. Workspace mounts use persistent host storage; these container compute limits do not establish a hard per-user disk quota.
 
-Password hashing is globally limited to two concurrent checks/changes. Signup permits five attempts per source in ten minutes; failed sign-ins are tracked by source plus target username, with an additional source-wide ceiling. Model forwarding permits two concurrent requests per runtime and sixteen overall. Uploads permit two per user and eight overall, with the 100 MB file limit. Backend protocol frames are limited to 16 MiB; pending RPC counts and queued backend input are bounded as well.
+Password hashing is globally limited to two concurrent checks/changes. Signup permits five attempts per source in ten minutes; failed sign-ins are tracked by source plus target username, with an additional source-wide ceiling. Model forwarding permits two concurrent requests per runtime and sixteen overall. Uploads permit two per user and eight overall, with a 1 GiB limit per file. Clients that buffer attachments in memory retain their 100 MiB limit. Backend protocol frames are limited to 16 MiB; pending RPC counts and queued backend input are bounded as well.
 
 ## Activation and deployment
 
