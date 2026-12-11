@@ -260,6 +260,7 @@ function Workspace({ s, request, act, report }) {
   async function editor(p = null) {
     try {
       const key = await request("projectKey");
+      D(false);
       M({ type: "project", project: p, key });
     } catch (e) {
       report(e.message);
@@ -338,6 +339,7 @@ function Workspace({ s, request, act, report }) {
       page={page}
       nav={nav}
       open={open}
+      createProject={() => editor()}
       update={update}
       saveOrder={(key, value) => act("sidebarLayout", {key, value})}
       toggleSection={(section) => act("toggleSidebarSection", { section })}
@@ -510,7 +512,7 @@ function Workspace({ s, request, act, report }) {
               onChangeText={searchProjects}
             />
             <Row>
-              <Button primary onPress={() => editor()} disabled={!s.connected}>
+              <Button primary onPress={() => editor()} disabled={!s.connected || s.desktopDirectFollowups}>
                 New project
               </Button>
               <Button onPress={() => act("refresh")}>Refresh</Button>
@@ -862,6 +864,7 @@ function Workspace({ s, request, act, report }) {
           )}
           {menu.type === "project" && (
             <Form
+              button={p ? "Save" : "Create project"}
               fields={[
                 { key: "name", label: "Project name", value: p?.name },
                 ...(!p

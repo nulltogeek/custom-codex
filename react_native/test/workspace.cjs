@@ -67,7 +67,8 @@ const assert = require("node:assert/strict");
     { id: "cmd", type: "commandExecution", command, aggregatedOutput: "Sample output" },
     { id: "reply", type: "agentMessage", text: historyCode + "\n\nلینک [**مشاهدهٔ درخواست** مقیسه](" + externalUrl + ")" + '\n\n:codex-file-citation{path="' + reportPath + '" purpose="output"}\n\n[Archive](archive.custom)' },
   ] }];
-  let wrongBoundary = true, editedTurns = 0, queuedSteers = 0;
+  let staleEdit = true, reverted = false, editedTurns = 0, queuedSteers = 0;
+  let createdProject;
   let activeDesktopQuestion = false, desktopApprovalWaiting = false, verifiedDesktopAnswer = false;
   const otherApprovalChat = "approval-outside-project";
   const questionThread = "11111111-1111-4111-8111-111111111111";
@@ -100,6 +101,7 @@ const assert = require("node:assert/strict");
           user: { id: "1", username: "reader" },
           capabilities: {
             projectFiles: true,
+            inPlaceMessageEdits: true,
             ...(activeDesktopQuestion && {desktopDirectFollowups:true, clientMessageReceipts:true}),
             accessModes: ["host", "ask", "auto-review", "read-only"],
           },
@@ -109,6 +111,7 @@ const assert = require("node:assert/strict");
           projects: [
             { id: "p", name: "Sample project", rootPaths: ["/tmp/p"] },
             { id: "another", name: "Another project", rootPaths: [] },
+            ...(createdProject ? [createdProject] : []),
           ],
           assignments: { a: "p", "off-catalogue": "another" },
         });
@@ -184,7 +187,7 @@ const assert = require("node:assert/strict");
       if (!id) return;
       calls.push(method);
       if (method === "initialize" && reconnectGate) await reconnectGate;
-      const result =
+      let result =
         {
           "bridge/subscribe": {
             epoch: "test",
@@ -200,13 +203,14 @@ const assert = require("node:assert/strict");
           "thread/loaded/list": { data: [] },
           "thread/read": {
             thread: { ...thread, id: params?.threadId, turns: history,
+              ...(params?.threadId === "a" && {historyMode:"paginated"}),
               ...(activeDesktopQuestion && params?.threadId === questionThread && {
                 status:{type:"active", activeFlags:desktopApprovalWaiting ? ["waitingOnApproval"] : []},
               }),
             },
           },
           "thread/turns/list": {
-            data: params?.threadId === "edited" && !wrongBoundary ? [earlier] : history.slice().reverse(),
+            data: (params?.threadId === "a" && reverted) || params?.threadId === "edited" ? [earlier] : history.slice().reverse(),
           },
           "thread/fork": { thread: { ...thread, id: "edited" } },
           "thread/start": {
@@ -214,16 +218,31 @@ const assert = require("node:assert/strict");
           },
           "turn/start": { turn: { id: "turn1" } },
         }[method] || {};
-      if (method === "thread/fork") {
-        assert.equal(params.threadId, "a");
-        assert.equal(params.beforeTurnId, "t");
+      if (method === "project/create") {
+        assert.match(params.idempotencyKey, /^[0-9a-f-]{36}$/);
+        assert.equal(params.name, "Project from sidebar");
+        assert.deepEqual(params.roots, []);
+        createdProject = {id:"new-project",name:params.name,rootPaths:[],roots:[]};
+        result = {project:createdProject};
       }
-      if (method === "turn/start" && params.threadId === "edited") {
+      if (method === "thread/revert") {
+        assert.deepEqual(params, {threadId:"a",beforeTurnId:"t",expectedLastTurnId:"t"});
+        if (staleEdit) {
+          ws.send(JSON.stringify({id,error:{code:-32602,message:"The chat changed. Refresh it before editing."}}));
+          return;
+        }
+        reverted = true;
+        result = {thread:{...thread,historyMode:"paginated"}};
+        event("thread/reverted",{threadId:"a"});
+      }
+      if (method === "turn/start" && params.threadId === "a" && reverted) {
         editedTurns++;
         assert.equal(params.model, "other");
         assert.deepEqual(params.input, [
           initialInput, { type: "text", text: "Revised follow-up" }, attached,
         ]);
+      } else if (method === "turn/start" && params.threadId === "edited") {
+        assert.deepEqual(params.input, [initialInput, {type:"text",text:"Revise older chat"}, attached]);
       } else if (method === "turn/start" && params.threadId === questionThread) {
         assert.equal(activeDesktopQuestion, true);
         assert.equal(verifiedDesktopAnswer, false);
@@ -612,24 +631,34 @@ const assert = require("node:assert/strict");
     await editor.fill("Discard this change");
     await button("Remove example.png").click();
     await button("Cancel").click();
-    assert(!calls.includes("thread/fork"));
+    assert(!calls.includes("thread/revert"));
     await editFollowUp();
     assert.equal(await editor.inputValue(), "Original follow-up");
     await button("Remove example.png").waitFor();
     await editor.fill("Revised follow-up");
     await button("Save & resend").click();
-    await page.getByText(/could not copy the history/).waitFor();
+    await page.getByText(/The chat changed/).waitFor();
     assert.equal(editedTurns, 0);
-    wrongBoundary = false;
+    staleEdit = false;
     await button("Save & resend").click();
-    await page.waitForFunction(() => workspaceSnapshot.selected?.id === "edited" && !workspaceSnapshot.sending);
+    await page.waitForFunction(() => workspaceSnapshot.selected?.id === "a" && !workspaceSnapshot.sending);
     assert.equal(editedTurns, 1);
+    assert(!calls.includes("thread/fork"));
+    await page.getByText("Revised follow-up", {exact:true}).waitFor();
+    await page.waitForFunction(() => workspaceSnapshot.draft === "Unsent original draft");
     await button("Open navigation").click();
     await button("Search chats").click();
-    await page.getByLabel("Search chats or projects").fill("Sample");
-    await button("Sample conversation").click();
-    await page.getByText("Original follow-up", {exact:true}).waitFor();
-    await page.waitForFunction(() => workspaceSnapshot.draft === "Unsent original draft");
+    await button("Another conversation").click();
+    await editFollowUp();
+    await editor.fill("Revise older chat");
+    await button("Save & resend").click();
+    await page.waitForFunction(() => workspaceSnapshot.selected?.id === "edited" && !workspaceSnapshot.sending);
+    assert(calls.includes("thread/archive"));
+    await button("Open navigation").click();
+    await button("New project").click();
+    await page.getByLabel("Project name", {exact:true}).fill("Project from sidebar");
+    await button("Create project").click();
+    await page.waitForFunction(() => workspaceSnapshot.projectId === "new-project");
     await button("Open navigation").click();
     await button("All projects").click();
     await button("Files").click();
@@ -719,7 +748,7 @@ const assert = require("node:assert/strict");
     assert.equal(await prompt.inputValue(), "Test\nmessage");
     assert.equal(await prompt.evaluate(node => node.selectionStart), 5);
     await prompt.dispatchEvent("keydown", {key:"Enter", isComposing:true});
-    assert.equal(calls.filter(method => method === "turn/start").length, 1);
+    assert.equal(calls.filter(method => method === "turn/start").length, 2);
     await prompt.press("Enter");
     await page.waitForFunction(() =>
       workspaceSnapshot?.selected?.id === "new",
@@ -1182,7 +1211,7 @@ const assert = require("node:assert/strict");
     await button("Sign out").last().click();
     await button("Sign in").waitFor();
     assert.deepEqual(errors, []);
-    assert.equal(calls.filter(method => method === "turn/start").length, 3);
+    assert.equal(calls.filter(method => method === "turn/start").length, 4);
     assert(calls.includes("write"));
     console.log(
       "PASS login, history, Markdown, model picker, project file edit, send, streaming, queue, blocking questions, attachments, five notification sounds, appearance and logout",

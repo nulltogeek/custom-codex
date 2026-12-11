@@ -9,11 +9,15 @@ export const HUMAN_REQUESTS = new Set([
 ]);
 const PHONE_METHODS = new Set([
   'thread/list', 'thread/read', 'thread/loaded/list', 'thread/turns/list',
-  'thread/items/list', 'thread/start', 'thread/resume', 'thread/fork',
+  'thread/items/list', 'thread/start', 'thread/resume', 'thread/fork', 'thread/revert',
   'thread/name/set', 'thread/readState', 'thread/archive', 'thread/unarchive', 'thread/delete', 'thread/metadata/update',
   'project/update', 'project/create',
   'turn/start', 'turn/steer', 'turn/interrupt', 'model/list',
   'account/read', 'account/rateLimits/read', 'review/start',
+]);
+const THREAD_WRITES = new Set([
+  'thread/revert', 'thread/resume', 'thread/archive', 'thread/delete',
+  'turn/start', 'turn/steer', 'turn/interrupt', 'review/start',
 ]);
 const FORBIDDEN_OVERRIDES = ['approvalPolicy', 'approvalsReviewer', 'sandbox', 'sandboxPolicy',
   'permissions', 'config', 'baseInstructions', 'developerInstructions', 'collaborationMode'];
@@ -132,6 +136,18 @@ export class Broker {
         }
         if (method === 'thread/delete' && (typeof params.threadId !== 'string' || !params.threadId || Object.keys(params).some(k => k !== 'threadId'))) {
           this.error(client, id, -32602, 'Delete requires only a threadId'); return;
+        }
+        if (method === 'thread/revert') {
+          const fields = ['threadId', 'beforeTurnId', 'expectedLastTurnId'];
+          if (Object.keys(params).length !== fields.length ||
+              fields.some(field => typeof params[field] !== 'string' || !params[field].trim() || params[field].length > 128)) {
+            this.error(client, id, -32602, 'Editing requires a chat ID, the edited turn, and the latest turn'); return;
+          }
+        }
+        if (THREAD_WRITES.has(method) && params.threadId &&
+            [...this.requests.values()].some(request => request.threadId === params.threadId &&
+              (request.method === 'thread/revert' || (method === 'thread/revert' && THREAD_WRITES.has(request.method))))) {
+          this.error(client, id, -32029, 'Wait for the current action in this chat to finish'); return;
         }
         if (['thread/name/set', 'project/update'].includes(method)) {
           const identity = method === 'project/update' ? 'projectId' : 'threadId';

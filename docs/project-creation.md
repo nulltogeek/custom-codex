@@ -1,6 +1,6 @@
 # Create a project
 
-Open Projects and tap the plus button labelled New project. Enter a name and,
+Choose **New project** in the sidebar. Enter a name and,
 optionally, full paths to existing folders on your computer, one per line. Leave
 folders empty to create a project without folders. Tap Create to save it on the
 host and open its chat list. Creating a project does not send a message or create

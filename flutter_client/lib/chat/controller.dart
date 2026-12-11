@@ -178,6 +178,9 @@ class ChatController extends ChangeNotifier {
   }
   bool get canSend => _canSubmit && (!active || desktopDirectFollowups) && pending.isEmpty;
   bool get canStop => !desktopDirectFollowups;
+  bool get canRevertMessage =>
+      capabilities['inPlaceMessageEdits'] == true &&
+      selected?['historyMode'] == 'paginated';
   String get effectiveModel => model.isNotEmpty
       ? model
       : str(selected?['model'] ?? capabilities['desktopDefaultModel']);
@@ -751,6 +754,12 @@ class ChatController extends ChangeNotifier {
       final current = selected;
       if (current != null) selected = update(current);
       _change();
+      return;
+    }
+    if (method == 'thread/reverted') {
+      if (str(params['threadId']) == threadId && selected != null && !sending) {
+        unawaited(openChat(selected!, preserveComposer: true));
+      }
       return;
     }
     if (method == 'bridge/requestPending') {
@@ -1500,8 +1509,12 @@ class ChatController extends ChangeNotifier {
       }
     }
 
+    if (desktopDirectFollowups) {
+      throw const BridgeException('Edit this message in Codex Desktop.');
+    }
+    final inPlace = canRevertMessage;
     final project = projectFor(selected!, projects, assignments);
-    final branchName = '$title (edited)';
+    final name = title.replaceFirst(RegExp(r'(?: \(edited\))+$'), '');
     sending = true;
     _change();
     try {
@@ -1537,6 +1550,67 @@ class ChatController extends ChangeNotifier {
         for (final item in items.take(at)) ...rows(item['content']),
       ];
       check();
+      final revisedAttachments = [
+        for (final part in prefix)
+          {'input': part, 'name': 'Earlier input', 'beforeText': true},
+        for (final part in kept) {'input': part, 'name': sentInputName(part)},
+      ];
+      final revisedInput = [
+        ...prefix,
+        if (revision.trim().isNotEmpty) {'type': 'text', 'text': revision.trim()},
+        ...kept,
+      ];
+
+      if (inPlace) {
+        final ready = await _readyThread(
+          source, _turnOptions(), () => _session == session && _selection == selection,
+        );
+        check();
+        if (ready == null) {
+          throw const BridgeException('Wait for the current turn to finish before editing.');
+        }
+        Json reverted;
+        try {
+          reverted = await call('thread/revert', {
+            'threadId': source,
+            'beforeTurnId': entry.turn,
+            'expectedLastTurnId': history.last['id'],
+          });
+        } on BridgeRpcException {
+          rethrow;
+        } catch (_) {
+          if (_session == session && _selection == selection && selected != null && connected) {
+            unawaited(openChat(selected!, preserveComposer: true));
+          }
+          throw const BridgeException('The edit could not be confirmed. Reopen the chat before retrying.');
+        }
+        check();
+        final updated = object(reverted['thread']);
+        if (updated['id'] != source) {
+          throw const BridgeException('The server did not confirm the edited chat. Refresh it.');
+        }
+        selected = {...selected!, ...updated};
+        timeline = Timeline()..addTurns(history.take(boundary).toList());
+        chatError = null;
+        try {
+          await _sendInput(revisedInput, expectedTurn: '');
+        } catch (error) {
+          if (!_disposed && session == _session && threadId == source) {
+            if (draft.trim().isEmpty && attachments.isEmpty) {
+              draft = revision;
+              attachments = revisedAttachments;
+              composerVersion++;
+              _saveDraft(_scope, source, revision);
+            } else {
+              // Keep both the original composer draft and the unsent revision in the editor.
+              rethrow;
+            }
+            show(_describe(error));
+          }
+        }
+        return;
+      }
+
       final fork = await call('thread/fork', {
         'threadId': source,
         'beforeTurnId': entry.turn,
@@ -1544,46 +1618,56 @@ class ChatController extends ChangeNotifier {
         ..._turnOptions(),
         if (model.isNotEmpty) 'model': model,
       });
-      check();
       final branch = object(fork['thread']), id = str(branch['id']);
       if (id.isEmpty || id == source)
-        throw const BridgeException('A separate edited chat is required.');
-      final earlier = await _editableHistory(id, check);
-      if (earlier.length != boundary ||
-          earlier.indexed.any(
-            (pair) => pair.$2['id'] != history[pair.$1]['id'],
-          )) {
-        throw const BridgeException(
-          'The server could not copy the history up to this message. Nothing was resent.',
-        );
-      }
-      await call('thread/name/set', {'threadId': id, 'name': branchName});
-      check();
-      if (project != null) {
-        await call('thread/metadata/update', {
-          'threadId': id,
-          'projectId': project,
-        });
-        check();
-        assignments = {...assignments, id: project};
-      }
-      _selection++;
-      selected = {...branch, 'name': branchName};
-      timeline = Timeline()..addTurns(earlier);
-      chatError = null;
-      chats = [selected!, ...chats.where((chat) => chat['id'] != id)];
-      _rememberChat(selected!);
-      _saveChatOptions(id);
-      draft = revision;
-      attachments = [
-        for (final part in prefix)
-          {'input': part, 'name': 'Earlier input', 'beforeText': true},
-        for (final part in kept) {'input': part, 'name': sentInputName(part)},
-      ];
-      _saveDraft(_scope, id, revision);
-      // The usual send path handles rejected and unconfirmed deliveries in the new chat.
+        throw const BridgeException('The server did not prepare the edited chat.');
       try {
-        await _sendInput(_draftInput(), expectedTurn: '', consumeDraft: true);
+        check();
+        final earlier = await _editableHistory(id, check);
+        if (earlier.length != boundary ||
+            earlier.indexed.any(
+              (pair) => pair.$2['id'] != history[pair.$1]['id'],
+            )) {
+          throw const BridgeException(
+            'The server could not copy the history up to this message. Nothing was resent.',
+          );
+        }
+        await call('thread/name/set', {'threadId': id, 'name': name});
+        check();
+        if (project != null) {
+          await call('thread/metadata/update', {'threadId': id, 'projectId': project});
+          check();
+          assignments = {...assignments, id: project};
+        }
+        _selection++;
+        selected = {...branch, 'name': name};
+        timeline = Timeline()..addTurns(earlier);
+        chatError = null;
+        chats = [selected!, ...chats.where((chat) => chat['id'] != id)];
+        _rememberChat(selected!);
+        _saveChatOptions(id);
+      } catch (_) {
+        if (!_disposed && session == _session && connected) {
+          try { await call('thread/archive', {'threadId': id}); } catch (_) {}
+        }
+        rethrow;
+      }
+      draft = revision;
+      attachments = revisedAttachments;
+      _saveDraft(_scope, id, revision);
+      try {
+        final accepted = await _sendInput(revisedInput, expectedTurn: '', consumeDraft: true);
+        if (!accepted || _disposed || session != _session) return;
+        final currentHistory = await _editableHistory(source, () {
+          if (_disposed || session != _session) throw const SessionExpired();
+        });
+        if (currentHistory.lastOrNull?['id'] == history.last['id']) {
+          await call('thread/archive', {'threadId': source});
+          if (!_disposed && session == _session) {
+            chats = chats.where((chat) => chat['id'] != source).toList();
+            recentChats = recentChats.where((chat) => chat['id'] != source).toList();
+          }
+        }
       } catch (error) {
         if (!_disposed && session == _session && threadId == id)
           show(_describe(error));
@@ -1629,7 +1713,7 @@ class ChatController extends ChangeNotifier {
     }
   }
 
-  Future<void> _sendInput(
+  Future<bool> _sendInput(
     List<Json> input, {
     required String expectedTurn,
     bool consumeDraft = false,
@@ -1669,7 +1753,7 @@ class ChatController extends ChangeNotifier {
           final directory =
               roots?.firstOrNull ?? str(capabilities['workspaceRoot']);
           final started = await call('thread/start', {
-            'historyMode': 'legacy',
+            'historyMode': capabilities['inPlaceMessageEdits'] == true ? 'paginated' : 'legacy',
             ...options,
             if (project != null) 'projectId': project['id'],
             if (directory.isNotEmpty) 'cwd': directory,
@@ -1679,7 +1763,7 @@ class ChatController extends ChangeNotifier {
           id = str(thread['id']);
           if (id.isEmpty)
             throw const BridgeException('The server did not create a chat.');
-          if (!current()) return;
+          if (!current()) return false;
           effectiveModel = _resolvedModel(chosenModel, started);
           final text = previousDraft.trim();
           selected = {
@@ -1712,7 +1796,7 @@ class ChatController extends ChangeNotifier {
           }
         } else {
           final ready = await _readyThread(id, options, current, allowBusy: desktopDirectFollowups);
-          if (!current()) return;
+          if (!current()) return false;
           if (ready == null || (active && !desktopDirectFollowups) || pending.isNotEmpty) {
             throw const BridgeException(
               'Codex is busy in this chat. Queue the message or steer the active turn.',
@@ -1720,7 +1804,7 @@ class ChatController extends ChangeNotifier {
           }
           effectiveModel = _resolvedModel(chosenModel, ready, selected);
         }
-        if (!current()) return;
+        if (!current()) return false;
         attempted = true;
         result = await _startTurn(
           id,
@@ -1732,12 +1816,13 @@ class ChatController extends ChangeNotifier {
         );
       }
       if (consumeDraft) _saveDraft(scope, id, '');
-      if (!current()) return;
+      if (!current()) return true;
       _acceptMessage(local, result, expectedTurn);
       if (effectiveModel.isNotEmpty && selected != null && expectedTurn.isEmpty)
         selected = {...selected!, 'model': effectiveModel};
       if (!listing && expectedTurn.isEmpty)
         unawaited(loadCatalogue(refreshProjects: false));
+      return true;
     } catch (error) {
       if (_session == session && error is SessionExpired) {
         await _clear(error.message);

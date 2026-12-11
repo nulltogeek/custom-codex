@@ -63,11 +63,30 @@ export async function startRuntime({ backendPath, backendArgs = ['app-server', '
       broker.accept('desktop', { id, method, params });
     });
   }
-  broker = new Broker({ upstream: message => {
+  function writeBackend(message) {
     if (backend.stdin.destroyed) return false;
     const frame = `${JSON.stringify(message)}\n`;
     if (backend.stdin.writableLength + Buffer.byteLength(frame) > 8 * 1024 * 1024) return false;
     backend.stdin.write(frame); return true;
+  }
+  async function revert(message) {
+    const { threadId, beforeTurnId, expectedLastTurnId } = message.params;
+    const reject = text => broker.receive({ id: message.id, error: { code: -32602, message: text } });
+    try {
+      const history = await call('thread/turns/list', { threadId, limit: 1, sortDirection: 'desc' });
+      if (history.data?.[0]?.id !== expectedLastTurnId || broker.activeTurns.has(threadId) ||
+          [...broker.serverRequests.values()].some(request => request.params?.threadId === threadId)) {
+        reject('The chat changed. Refresh it before editing.'); return;
+      }
+      if (!writeBackend({ ...message, params: { threadId, beforeTurnId } })) reject('The backend is busy. Try again.');
+    } catch {
+      reject('Could not verify the latest turn. Refresh the chat before editing.');
+    }
+  }
+  broker = new Broker({ upstream: message => {
+    if (message.method !== 'thread/revert') return writeBackend(message);
+    void revert(message);
+    return true;
   }, desktop: owner, authorize, inbox,
     onResult(method, _result, threadId) {
       if (inbox && method === 'thread/delete') {

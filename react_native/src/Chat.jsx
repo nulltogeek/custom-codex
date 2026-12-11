@@ -212,7 +212,7 @@ export default function Chat({ s, act, showPreview, request, report }) {
                   threadId={s.selected?.id}
                   act={chatAct}
                   preview={showPreview}
-                  edit={s.selected && !s.selected.archived ? e => setEdit({
+                  edit={s.selected && !s.selected.archived && !s.desktopDirectFollowups ? e => setEdit({
                     id: e.id, text: e.text, files: e.editAttachments || [], removed: [],
                   }) : null}
                   canAnswer={
@@ -272,7 +272,11 @@ export default function Chat({ s, act, showPreview, request, report }) {
       )}
       {edit && (
         <Sheet title="Edit message" close={() => { if (!editBusy.current) setEdit(null); }}>
-          <Label variant="muted">Your revision starts a separate chat with the history before this message.</Label>
+          <Label variant="muted">
+            {s.canRevertMessage
+              ? "Resending replaces this exchange and removes later messages from this chat. Changes to files stay on disk."
+              : "Resending keeps the earlier history and archives the previous version of this chat."}
+          </Label>
           <Field label="Edited message" multiline value={edit.text} editable={!edit.busy}
             onChangeText={text => setEdit({ ...edit, text })}
             style={{ minHeight: 88, maxHeight: 220 }} />

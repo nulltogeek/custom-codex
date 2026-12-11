@@ -93,6 +93,20 @@ test('standalone rejects unavailable desktop client tools without hanging or app
   } finally { client.peer.close(); await runtime.close(); }
 });
 
+test('editing refuses a stale history or an unanswered approval before reverting', { timeout: 8000 }, async () => {
+  const runtime = await startStandalone(settings());
+  const client = await phone(runtime);
+  const params = { threadId: 'fixture-thread', beforeTurnId: 'first', expectedLastTurnId: 'latest' };
+  try {
+    await assert.rejects(client.call('thread/revert', { ...params, expectedLastTurnId: 'old' }), /chat changed/);
+    const reverted = await client.call('thread/revert', params);
+    assert.deepEqual(reverted.params, { threadId: params.threadId, beforeTurnId: params.beforeTurnId });
+    await client.call('thread/start', { simulate: 'item/commandExecution/requestApproval' });
+    await until(() => runtime.broker.snapshot().pendingRequests.length === 1);
+    await assert.rejects(client.call('thread/revert', params), /chat changed/);
+  } finally { client.peer.close(); await runtime.close(); }
+});
+
 test('standalone port conflict leaves the existing listener running', { timeout: 8000 }, async () => {
   const listener = createServer(); listener.listen(0, '127.0.0.1'); await once(listener, 'listening');
   try {

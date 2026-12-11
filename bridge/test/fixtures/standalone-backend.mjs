@@ -11,6 +11,10 @@ lines.on('line', line => {
     send({ id: message.id, result: { thread: { id: 'fixture-thread' } } });
     if (message.params.simulate) send({ id: 'fixture-request', method: message.params.simulate, params: {
       threadId: 'fixture-thread', turnId: 'fixture-turn', availableDecisions: ['accept', 'decline'] } });
+  } else if (message.method === 'thread/turns/list') {
+    send({ id: message.id, result: { data: [{ id: 'latest' }] } });
+  } else if (message.method === 'thread/revert') {
+    send({ id: message.id, result: { params: message.params } });
   } else if (!message.method && message.id === 'fixture-request') {
     send({ method: 'fixture/answered', params: { answer: message.result ?? null, errorCode: message.error?.code ?? null } });
   } else if (message.id !== undefined) {

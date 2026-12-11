@@ -20,7 +20,7 @@ export function mobileOptions(method, params, currentModel) {
     if (method === 'turn/start') result.sandboxPolicy = { type };
     else result.sandbox = profile === 'full' ? 'danger-full-access' : profile === 'read-only' ? 'read-only' : 'workspace-write';
   }
-  if (method === 'thread/start') result.historyMode = 'legacy';
+  if (method === 'thread/start' && result.historyMode !== 'paginated') result.historyMode = 'legacy';
   if (method === 'turn/start') {
     const model = params.model || currentModel;
     if (mode === 'chat' && !model) throw Error('Refresh model details before starting a conversation');

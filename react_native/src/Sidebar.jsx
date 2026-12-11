@@ -4,13 +4,14 @@ import { orderedItems, SortableRows } from "./SidebarGestures";
 import { Pressable, ScrollView, View } from "react-native";
 import { Button, Label, Row, useColors } from "./ui";
 
-function NavRow({ icon, label, active, onPress, accessibilityLabel }) {
+function NavRow({ icon, label, active, onPress, accessibilityLabel, disabled }) {
   const c = useColors();
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ selected: !!active }}
       accessibilityLabel={accessibilityLabel || label}
+      disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => ({
         minHeight: 42,
@@ -77,7 +78,7 @@ function SidebarSection({ title, expanded, onToggle, children }) {
   );
 }
 
-export default function Sidebar({ s, page, nav, search, update, open, close, toggleSection, saveOrder }) {
+export default function Sidebar({ s, page, nav, search, update, open, close, toggleSection, saveOrder, createProject }) {
   const c = useColors();
   const [dragging, lockScroll] = useState(false);
   return (
@@ -101,6 +102,9 @@ export default function Sidebar({ s, page, nav, search, update, open, close, tog
       </Row>
       <NavRow icon="⌕" label="Search chats" onPress={search} />
       <NavRow icon="＋" label="New chat" onPress={() => nav("New chat")} />
+      {!s.desktopDirectFollowups && (
+        <NavRow icon="＋" label="New project" disabled={!s.connected} onPress={createProject} />
+      )}
       <NavRow
         icon="⚙"
         label="Settings"

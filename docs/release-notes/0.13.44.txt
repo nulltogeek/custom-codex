@@ -1,0 +1,2 @@
+Create a project directly from the sidebar.
+Edit and resend in the same chat with paginated history. Older chats keep a single active version and archive the previous one after a successful resend.

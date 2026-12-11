@@ -1,5 +1,17 @@
 # Editing sent messages
 
+In current web and React Native clients, **Save & resend** keeps the same chat
+when the server supports reverting its paginated history. The edited exchange
+and later messages are replaced. Previous edits to files and other actions on
+the host stay in effect.
+
+For older chat histories, the revision keeps the original title and project.
+After the server accepts the revised message, the previous version is moved
+to **Archived**. Existing edited copies in the chat list can be archived
+individually.
+
+## Legacy Android client
+
 In version 0.7.14, tap the pencil beside Copy on one of your sent messages.
 Change the text, optionally remove original images or other attachments, then
 choose **Save & resend**. The app creates an edited chat containing the history
