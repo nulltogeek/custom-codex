@@ -138,10 +138,10 @@ const assert = require("node:assert/strict");
         }
         if (route.request().headers()["content-type"] === "image/png") {
           assert.equal(route.request().postDataBuffer().subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
-          return response({id:"pasted",name:"clipboard.png",mimeType:"image/png",input:{type:"localImage",path:"/uploads/clipboard.png"}});
+          return response({id:"pasted",name:"clipboard.png",mimeType:"image/png",input:{type:"localImage",path:"/uploads/clipboard.png"}},201);
         }
         assert.equal(route.request().postDataBuffer().toString(), "Attachment content");
-        return response({id:"file",name:"sample.txt",mimeType:"text/plain",input:{type:"text",text:"Attachment content"}});
+        return response({id:"file",name:"sample.txt",mimeType:"text/plain",input:{type:"text",text:"Attachment content"}},201);
       }
       if (p === "/v1/files") {
         const b = route.request().postDataJSON();
@@ -256,6 +256,7 @@ const assert = require("node:assert/strict");
         assert.equal(params.input[0].text, "Test\nmessage");
         assert.deepEqual(params.input[1], {type:"localImage",path:"/uploads/clipboard.png"});
       }
+      if (method === "thread/archive") assert.equal(params.threadId, "b");
       if (method === "turn/steer") {
         assert.equal(params.threadId, "new");
         assert.equal(params.expectedTurnId, "turn1");
@@ -548,9 +549,13 @@ const assert = require("node:assert/strict");
     await page.waitForFunction(() => !workspaceSnapshot.connected);
     await filePicker.setFiles({name:"sample.txt", mimeType:"text/plain", buffer:Buffer.from("Attachment content")});
     await page.waitForFunction(() => workspaceSnapshot.uploading);
+    const uploadProgress = page.getByRole("progressbar", { name:"Uploading attachment" });
+    await uploadProgress.waitFor();
+    await uploadProgress.getByText("sample.txt").waitFor();
     reconnect();
     await page.waitForFunction(() => workspaceSnapshot.connected && !workspaceSnapshot.reading);
     finishUpload();
+    await uploadProgress.waitFor({state:"hidden"});
     await button("Remove sample.txt").click();
     assert.equal(await page.getByText("Open a connected chat to attach an image.", {exact:true}).count(), 0);
     const table = page.getByRole("table");
@@ -653,6 +658,8 @@ const assert = require("node:assert/strict");
     await editor.fill("Revise older chat");
     await button("Save & resend").click();
     await page.waitForFunction(() => workspaceSnapshot.selected?.id === "edited" && !workspaceSnapshot.sending);
+    for (let attempt = 0; attempt < 100 && !calls.includes("thread/archive"); attempt++)
+      await new Promise(resolve => setTimeout(resolve, 25));
     assert(calls.includes("thread/archive"));
     await button("Open navigation").click();
     await button("New project").click();

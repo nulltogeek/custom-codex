@@ -5,16 +5,22 @@ const nativeUploads = new Map();
 let nativeUploadId = 0;
 const previewLimit = 8 * 1024 * 1024;
 let pendingCompletions = [];
+let uploadProgress = null;
 const completionBelongsToSession = item => workspaceSnapshot?.signedIn &&
   item.origin === workspaceSnapshot.serverOrigin &&
   item.account === (workspaceSnapshot.accountId ?? workspaceSnapshot.username);
-window.receiveWorkspaceState = (raw) => {
-  workspaceSnapshot = JSON.parse(raw);
-  pendingCompletions = pendingCompletions.filter(completionBelongsToSession);
-  if (nativePort) nativePort.postMessage(JSON.stringify({ state: raw }));
+function publishWorkspaceState() {
+  workspaceSnapshot.uploadProgress =
+    uploadProgress && selectionMatches(uploadProgress.scope) ? uploadProgress.value : null;
+  if (nativePort) nativePort.postMessage(JSON.stringify({ state: JSON.stringify(workspaceSnapshot) }));
   window.dispatchEvent(
     new CustomEvent("workspace-state", { detail: workspaceSnapshot }),
   );
+}
+window.receiveWorkspaceState = (raw) => {
+  workspaceSnapshot = JSON.parse(raw);
+  pendingCompletions = pendingCompletions.filter(completionBelongsToSession);
+  publishWorkspaceState();
 };
 
 window.playWorkspaceSound = (name) => {
@@ -35,14 +41,15 @@ window.notifyWorkspaceCompletion = (raw) => {
   } else if (completion.soundEnabled) window.playWorkspaceSound(completion.sound);
 };
 
-function checkSelection(params) {
+function selectionMatches(params) {
   const state = workspaceSnapshot;
-  if (
-    !state?.signedIn ||
-    (state.accountId ?? state.username) !== params._account ||
-    (state.selected?.id ?? "") !== params._thread ||
-    state.projectId !== params.projectId
-  ) {
+  return state?.signedIn &&
+    (state.accountId ?? state.username) === params._account &&
+    (state.selected?.id ?? "") === params._thread &&
+    state.projectId === params.projectId;
+}
+function checkSelection(params) {
+  if (!selectionMatches(params)) {
     throw Error("The conversation changed. Choose the file again.");
   }
 }
@@ -58,6 +65,8 @@ async function uploadFiles(files, params) {
     await readAndUploadFiles(files, params);
   } finally {
     attaching = false;
+    uploadProgress = null;
+    publishWorkspaceState();
   }
 }
 async function attachmentThumbnail(buffer, mime) {
@@ -80,23 +89,28 @@ async function attachmentThumbnail(buffer, mime) {
   }
 }
 
-async function streamAttachment(file, mime, limit) {
-  if (!file.url) {
-    const response = await fetch("/v1/attachments", {
-      method: "POST",
-      credentials: "same-origin",
-      redirect: "error",
-      headers: { "Content-Type": mime, "X-File-Name": encodeURIComponent(file.name) },
-      body: file,
-      signal: AbortSignal.timeout(60 * 60 * 1000),
-    });
-    return JSON.stringify({ status: response.status, body: await response.text() });
-  }
+function uploadBody(name, mime, body, progress) {
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open("POST", "/v1/attachments");
+    request.timeout = 60 * 60 * 1000;
+    request.setRequestHeader("Content-Type", mime);
+    request.setRequestHeader("X-File-Name", encodeURIComponent(name));
+    request.upload.onprogress = event => progress(event.loaded, event.lengthComputable ? event.total : 0);
+    request.upload.onload = event => progress(event.loaded, event.total, true);
+    request.onload = () => resolve(JSON.stringify({ status: request.status, body: request.responseText }));
+    request.onerror = request.onabort = () => reject(Error("Could not upload the file."));
+    request.ontimeout = () => reject(Error("The upload timed out."));
+    request.send(body);
+  });
+}
+
+function uploadNativeFile(file, mime, limit, progress) {
   if (!nativePort) throw Error("Reconnect to the workspace.");
   const id = ++nativeUploadId;
   return new Promise((resolve, reject) => {
-    nativeUploads.set(id, { resolve, reject });
-    nativePort.postMessage(JSON.stringify({ uploadFile: { id, path: file.url, name: file.name, mime, limit } }));
+    nativeUploads.set(id, { resolve, reject, progress });
+    nativePort.postMessage(JSON.stringify({ uploadFile: { id, path: file.url, name: file.name, size: file.size, mime, limit } }));
   });
 }
 
@@ -104,13 +118,29 @@ async function readAndUploadFiles(files, params) {
   const limit =
     workspaceSnapshot.capabilities.maxStreamingUploadBytes ??
     workspaceSnapshot.capabilities.maxUploadBytes ?? 100 * 1024 * 1024;
-  for (const file of files) {
+  for (const [index, file] of files.entries()) {
     checkSelection(params);
     if (file.size === 0 || file.size > limit)
       throw Error("Choose a non-empty file within the upload limit.");
+    const current = {
+      scope: params,
+      value: { name: file.name, index: index + 1, count: files.length, percent: file.size > 0 ? 0 : null, saving: false },
+    };
+    uploadProgress = current;
+    publishWorkspaceState();
+    const progress = (sent, total, saving = false) => {
+      if (uploadProgress !== current || !selectionMatches(params)) return;
+      const percent = saving ? 100 : total > 0 ? Math.min(99, Math.floor(100 * sent / total)) : null;
+      if (current.value.percent === percent && current.value.saving === saving) return;
+      current.value = { ...current.value, percent, saving };
+      publishWorkspaceState();
+    };
     const mime = file.type || file.mime || "application/octet-stream";
     if (file.size < 0 || file.size > previewLimit) {
-      const error = await window.uploadWorkspaceStream(() => streamAttachment(file, mime, limit));
+      const error = await window.uploadWorkspaceStream(
+        type => file.url ? uploadNativeFile(file, type, limit, progress) : uploadBody(file.name, type, file, progress),
+        file.name, mime, null, null,
+      );
       if (typeof error === "string") throw Error(error);
       continue;
     }
@@ -140,11 +170,10 @@ async function readAndUploadFiles(files, params) {
       throw Error("Invalid attachment size.");
     const thumbnail = await attachmentThumbnail(buffer, mime);
     checkSelection(params);
-    const error = await window.uploadWorkspaceFile(
-      file.name,
-      mime,
-      new Uint8Array(buffer),
-      thumbnail,
+    const bytes = new Uint8Array(buffer);
+    const error = await window.uploadWorkspaceStream(
+      type => uploadBody(file.name, type, bytes, progress),
+      file.name, mime, bytes, thumbnail,
     );
     if (typeof error === "string") throw Error(error);
   }
@@ -236,7 +265,11 @@ window.addEventListener("message", (event) => {
   nativePort = event.ports[0];
   window.codexNativeFileAction = id => nativePort.postMessage(JSON.stringify({ fileAction: id }));
   nativePort.onmessage = async ({ data }) => {
-    const { id, op, params, uploadResult } = JSON.parse(data);
+    const { id, op, params, uploadResult, uploadBytes } = JSON.parse(data);
+    if (uploadBytes) {
+      nativeUploads.get(uploadBytes.id)?.progress(uploadBytes.sent, uploadBytes.total, uploadBytes.saving === true);
+      return;
+    }
     if (uploadResult) {
       const wait = nativeUploads.get(uploadResult.id);
       nativeUploads.delete(uploadResult.id);

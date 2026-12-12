@@ -10,6 +10,7 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
@@ -410,10 +411,11 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
 
     private fun uploadDocument(active: WebMessagePort, request: JSONObject) {
         val id = request.getInt("id")
-        fun reply(result: JSONObject) {
+        fun post(kind: String, result: JSONObject) {
             if (!isDestroyed && port == active && web.url == engine)
-                active.postMessage(WebMessage(JSONObject().put("uploadResult", result.put("id", id)).toString()))
+                active.postMessage(WebMessage(JSONObject().put(kind, result.put("id", id)).toString()))
         }
+        fun reply(result: JSONObject) = post("uploadResult", result)
         val uri = documents.remove(request.optString("path"))
         if (uri == null) {
             reply(JSONObject().put("error", "Choose the file again."))
@@ -422,6 +424,7 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
         val address = "$origin/v1/attachments"
         val cookie = CookieManager.getInstance().getCookie(address)
         val limit = request.optLong("limit").coerceIn(1, 1024L * 1024 * 1024)
+        val total = request.optLong("size")
         val name = request.optString("name", "Attachment")
         val mime = request.optString("mime").takeIf { it.matches(Regex("[A-Za-z0-9.+-]+/[A-Za-z0-9.+-]+")) }
             ?: "application/octet-stream"
@@ -446,6 +449,13 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
                         connection.setRequestProperty("X-File-Name", Uri.encode(name))
                         val buffer = ByteArray(65536)
                         var size = 0L
+                        var lastUpdate = SystemClock.elapsedRealtime()
+                        suspend fun progress(saving: Boolean) {
+                            withContext(Dispatchers.Main) {
+                                post("uploadBytes", JSONObject().put("sent", size)
+                                    .put("total", if (saving) size else total).put("saving", saving))
+                            }
+                        }
                         val file = contentResolver.openInputStream(uri) ?: error("Could not open the selected file.")
                         // Abort the connection before closing the chunked request on a partial upload.
                         file.use { input ->
@@ -458,9 +468,15 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
                                     size += count
                                     require(size <= limit) { "The file exceeds the upload limit." }
                                     output.write(buffer, 0, count)
+                                    val now = SystemClock.elapsedRealtime()
+                                    if (now - lastUpdate >= 250) {
+                                        progress(false)
+                                        lastUpdate = now
+                                    }
                                 }
                                 require(size > 0) { "Choose a non-empty file." }
                                 output.close()
+                                progress(true)
                             } catch (e: Exception) {
                                 connection.disconnect()
                                 throw e

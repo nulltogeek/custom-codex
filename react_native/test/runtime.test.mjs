@@ -138,8 +138,10 @@ test('Android streams a large selected file through the native port without read
   const window = {
     addEventListener(name, fn) { events[name] = fn; },
     dispatchEvent() {},
-    async uploadWorkspaceStream(transfer) {
-      assert.equal(JSON.parse(await transfer()).status, 201);
+    async uploadWorkspaceStream(transfer, name, mime, preview, thumbnail) {
+      assert.equal(preview, null);
+      assert.equal(thumbnail, null);
+      assert.equal(JSON.parse(await transfer(mime)).status, 201);
     },
   };
   vm.runInNewContext(readFileSync(new URL('../engine/runtime.js', import.meta.url), 'utf8'), {
@@ -158,10 +160,50 @@ test('Android streams a large selected file through the native port without read
   ]};
   const picking = window.codexDispatch('pickedFiles', params);
   const upload = sent.at(-1).uploadFile;
-  assert.deepEqual(upload,{id:1,path:"/mobile/picked/document",name:"archive.zip",mime:"application/zip",limit});
+  assert.deepEqual(upload,{id:1,path:"/mobile/picked/document",name:"archive.zip",size:limit,mime:"application/zip",limit});
+  const progress = () => JSON.parse(sent.at(-1).state).uploadProgress;
+  await port.onmessage({data:JSON.stringify({uploadBytes:{id:1,sent:limit/4,total:limit}})});
+  assert.equal(progress().percent,25);
+  await port.onmessage({data:JSON.stringify({uploadBytes:{id:1,sent:limit,total:limit,saving:true}})});
+  assert.equal(progress().percent,100);
+  assert.equal(progress().saving,true);
   await port.onmessage({data:JSON.stringify({uploadResult:{id:1,status:201,body:"{}"}})});
   await picking;
+  assert.equal(progress(),null);
   await assert.rejects(window.codexDispatch('pickedFiles', {
     ...params, files:[{...params.files[0],size:limit+1}],
   }), /upload limit/);
+});
+
+test('browser progress uses the bytes sent and disappears if the upload fails', async () => {
+  let request, snapshot;
+  class UploadRequest {
+    upload = {};
+    open(method, path) { assert.deepEqual([method, path], ['POST', '/v1/attachments']); }
+    setRequestHeader() {}
+    send(body) { this.body = body; request = this; }
+  }
+  const window = {
+    addEventListener() {},
+    dispatchEvent(event) { if (event.detail) snapshot = event.detail; },
+    async uploadWorkspaceStream(transfer, name, mime) { await transfer(mime); },
+  };
+  vm.runInNewContext(readFileSync(new URL('../engine/runtime.js', import.meta.url), 'utf8'), {
+    window, document: { addEventListener() {} }, XMLHttpRequest: UploadRequest,
+    CustomEvent: class { constructor(type, data) { this.detail = data.detail; } },
+  });
+  const size = 10 * 1024 ** 2;
+  window.receiveWorkspaceState(JSON.stringify({
+    signedIn:true, accountId:"owner", projectId:null, selected:{id:"chat"},
+    capabilities:{maxStreamingUploadBytes:1024 ** 3},
+  }));
+  const file = {name:"archive.zip",type:"application/zip",size};
+  const picking = window.codexDispatch('pickedFiles',
+    {_account:"owner",_thread:"chat",projectId:null,files:[file]});
+  assert.equal(request.body,file);
+  request.upload.onprogress({loaded:size/2,total:size,lengthComputable:true});
+  assert.equal(snapshot.uploadProgress.percent,50);
+  request.onerror();
+  await assert.rejects(picking,/Could not upload/);
+  assert.equal(snapshot.uploadProgress,null);
 });

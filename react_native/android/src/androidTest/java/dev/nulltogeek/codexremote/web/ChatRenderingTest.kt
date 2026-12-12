@@ -645,7 +645,7 @@ class ChatRenderingTest {
                 val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".apkprovider", image)
                 val installed = CountDownLatch(1)
                 scenario.onActivity { activity ->
-                    activity.web.evaluateJavascript("""window.uploadWorkspaceFile = async (name, mime, bytes, thumbnail) => {
+                    activity.web.evaluateJavascript("""window.uploadWorkspaceStream = async (transfer, name, mime, bytes, thumbnail) => {
                       window.pastedImageOk = mime === "image/png" && bytes.length === ${png.size} && bytes[0] === 137
                         && typeof thumbnail === "string" && thumbnail.startsWith("data:image/");
                       receiveWorkspaceState(JSON.stringify({...workspaceSnapshot,attachments:[

@@ -1,0 +1,1 @@
+See a circular progress indicator beside the composer while uploading attachments. It shows the percentage when the file size is known.

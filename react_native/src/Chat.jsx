@@ -6,7 +6,7 @@ import { listenForImagePaste } from "./connection";
 import useChatScroll from "./useChatScroll";
 import QueueTray from "./QueueTray";
 import NewChat from "./NewChat";
-import { AttachmentPicker, AttachmentStrip, ComposerToolbar } from "./ComposerTools";
+import { AttachmentPicker, AttachmentProgress, AttachmentStrip, ComposerToolbar } from "./ComposerTools";
 import { ComposerPopover } from "./ComposerPopover";
 import { ExecutionGroup, Message, Request } from "./messages";
 import { transcriptRows } from "./transcript";
@@ -138,6 +138,7 @@ export default function Chat({ s, act, showPreview, request, report }) {
         <AttachmentStrip files={s.attachments} preview={showPreview}
           remove={index => chatAct("removeAttachment", { index })}/>
       </View>}
+      {s.uploadProgress && <AttachmentProgress upload={s.uploadProgress} />}
       <Field multiline ref={input} nativeID="chat-composer" enterKeyHint="send"
         {...(Platform.OS === "web" ? {onKeyPress:webKeyPress, rows:1} : {
           cursorColor:c.accent, selectionHandleColor:c.accent, caretHidden:false,

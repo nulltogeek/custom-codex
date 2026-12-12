@@ -19,8 +19,6 @@ external void notifyWorkspaceCompletion(JSString json);
 external void publish(JSString json);
 @JS('workspaceCommand')
 external set command(JSFunction function);
-@JS('uploadWorkspaceFile')
-external set upload(JSFunction function);
 @JS('uploadWorkspaceStream')
 external set uploadStream(JSFunction function);
 
@@ -558,24 +556,14 @@ void main() {
       return jsonEncode({'error': e.toString()}).toJS;
     }
   })().toJS).toJS;
-  upload = ((JSString name, JSString mime, JSUint8Array data, JSString? thumbnail) => (() async {
+  uploadStream = ((JSFunction transfer, JSString name, JSString mime, JSUint8Array? preview, JSString? thumbnail) => (() async {
     try {
-      final bytes = data.toDart;
-      await session.addAttachment(
-        name.toDart,
-        lookupMimeType(name.toDart, headerBytes: bytes) ?? mime.toDart,
-        bytes,
-        thumbnail: thumbnail?.toDart,
-      );
-      return null;
-    } catch (error) {
-      return error.toString().toJS;
-    }
-  })().toJS).toJS;
-  uploadStream = ((JSFunction transfer) => (() async {
-    try {
+      final bytes = preview?.toDart;
+      final contentType = bytes == null
+          ? mime.toDart
+          : lookupMimeType(name.toDart, headerBytes: bytes) ?? mime.toDart;
       await session.attachUpload(() async {
-        final raw = await (transfer.callAsFunction() as JSPromise<JSString>).toDart;
+        final raw = await (transfer.callAsFunction(null, contentType.toJS) as JSPromise<JSString>).toDart;
         final reply = object(jsonDecode(raw.toDart));
         final status = reply['status'] as int?;
         if (status == 401) throw const SessionExpired();
@@ -590,7 +578,7 @@ void main() {
         if (str(body['id']).isEmpty || object(body['input']).isEmpty)
           throw const BridgeException('Unexpected attachment response.');
         return body;
-      });
+      }, previewBytes: bytes, thumbnail: thumbnail?.toDart);
       return null;
     } catch (error) {
       return error.toString().toJS;

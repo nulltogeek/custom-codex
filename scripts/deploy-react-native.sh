@@ -9,7 +9,7 @@ feed=artifacts/web-apk-updates
 site=react_native/build/web
 origin=https://codex.geeksun.ir
 case "${1:---preview}" in --preview|--apply) ;; *) echo 'Use --preview or --apply' >&2; exit 2;; esac
-node scripts/publish-app-update.mjs docs/release-notes/0.13.44.txt --react-native
+node scripts/publish-app-update.mjs docs/release-notes/0.13.45.txt --react-native
 digest=$(node -p "require('./$feed/web.json').sha256")
 bundle=$(sed -nE 's|.*src="/(workspace-[A-Z0-9]+\.js)".*|\1|p' "$site/index.html")
 [[ "$bundle" =~ ^workspace-[A-Z0-9]+\.js$ ]]

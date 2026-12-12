@@ -1,5 +1,5 @@
 import React from "react";
-import { Image, Pressable, ScrollView, View } from "react-native";
+import { ActivityIndicator, Image, Pressable, ScrollView, View } from "react-native";
 import { LoadingMark } from "./BrandMark";
 import { accessChoices } from "./ComposerPopover";
 import { composerIcon } from "./composerIcons";
@@ -77,6 +77,45 @@ export function AttachmentStrip({ files, preview, remove }) {
         </View>
       ))}
     </ScrollView>
+  );
+}
+
+const ringSize = 30;
+const halfRing = ringSize / 2;
+
+export function AttachmentProgress({ upload }) {
+  const c = useColors();
+  const { name, index, count, percent, saving } = upload;
+  const stroke = { width: ringSize, height: ringSize, borderRadius: halfRing, borderWidth: 3 };
+  // Clip the rotating semicircle to each side of the track.
+  const arc = (offset, angle) => (
+    <View style={{ position: "absolute", top: 0, left: offset, width: halfRing, height: ringSize, overflow: "hidden" }}>
+      <View style={{ position: "absolute", top: 0, left: -offset, width: ringSize, height: ringSize,
+        transform: [{ rotate: angle + "deg" }] }}>
+        <View style={{ width: halfRing, height: ringSize, overflow: "hidden" }}>
+          <View style={{ ...stroke, borderColor: c.accent }} />
+        </View>
+      </View>
+    </View>
+  );
+  const detail = saving ? "Saving on server…" : percent === null ? "Uploading…" : `${percent}%`;
+  return (
+    <View accessible accessibilityRole="progressbar" accessibilityLabel="Uploading attachment"
+      accessibilityValue={percent === null ? { text: detail } : {
+        min: 0, max: 100, now: percent, ...(saving && { text: detail }),
+      }}
+      style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, paddingTop: 8 }}>
+      {percent === null ? <ActivityIndicator accessible={false} color={c.accent} style={{ width: ringSize, height: ringSize }} />
+        : <View style={{ width: ringSize, height: ringSize }}>
+          <View style={{ ...stroke, borderColor: c.sectionBorder }} />
+          {percent > 0 && arc(halfRing, Math.min(180, percent * 3.6))}
+          {percent > 50 && arc(0, percent * 3.6)}
+        </View>}
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Label numberOfLines={1}>{name}</Label>
+        <Label variant="small">{count > 1 ? `File ${index} of ${count} · ` : ""}{detail}</Label>
+      </View>
+    </View>
   );
 }
 
