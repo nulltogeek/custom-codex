@@ -1,0 +1,1 @@
+Live voice now streams microphone audio and spoken responses in a Codex v3 call. Interrupt by speaking or tap End voice to hang up. Available in voice-enabled workspaces.

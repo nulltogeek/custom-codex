@@ -17,6 +17,7 @@ android {
     sourceSets["main"].java.srcDir(rootProject.file("flutter_client/android_web/src/main/java"))
     sourceSets["main"].res.srcDir(rootProject.file("flutter_client/android_web/src/main/res"))
     sourceSets["main"].assets.srcDir(file("../build/android"))
+    sourceSets["main"].assets.srcDir(file("../media"))
     packaging.jniLibs.pickFirsts.add("**/libc++_shared.so")
     namespace = "dev.nulltogeek.codexremote.web"
     compileSdk = 35
@@ -30,8 +31,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         minSdk = 30
         targetSdk = 35
-        versionCode = 93
-        versionName = "0.13.45"
+        versionCode = 104
+        versionName = "0.13.52"
         buildConfigField("String", "CODEX_SERVER_ORIGIN", "\"${codexServerOrigin.value()}\"")
     }
     System.getenv("CODEX_ANDROID_KEYSTORE")?.let {

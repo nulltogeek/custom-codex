@@ -3,10 +3,11 @@ const fs = require("node:fs/promises"),
   path = require("node:path");
 const assert = require("node:assert/strict");
 (async () => {
+  const voiceTest = process.env.WORKSPACE_TEST_VOICE === "1";
   const browser = await chromium.launch({
     executablePath: process.env.CHROME_BIN || "/usr/bin/google-chrome",
     headless: true,
-    args: ["--no-sandbox", "--disable-dev-shm-usage"],
+    args: ["--no-sandbox", "--disable-dev-shm-usage", ...(voiceTest ? ["--use-fake-device-for-media-stream"] : [])],
   });
   const page = await browser.newPage({ viewport: { width: 420, height: 880 } }),
     errors = [];
@@ -59,7 +60,7 @@ const assert = require("node:assert/strict");
   };
   const initialInput = { type: "text", text: "Initial request\n" + plainUrl };
   const earlier = { id: "earlier", status: "completed", items: [] };
-  const attached = { type: "localImage", path: "/uploads/example.png" };
+  const attached = { type: "localImage", path: "/uploads/گزارش 100%.png" };
   const command = "git status --short";
   const history = [earlier, { id: "t", status: "completed", items: [
     { id: "first-input", type: "userMessage", content: [initialInput] },
@@ -100,7 +101,7 @@ const assert = require("node:assert/strict");
         return response({
           user: { id: "1", username: "reader" },
           capabilities: {
-            projectFiles: true,
+            projectFiles: true, realtimeVoice: voiceTest, realtimeVoices: voiceTest ? ["cove", "maple"] : [],
             inPlaceMessageEdits: true,
             ...(activeDesktopQuestion && {desktopDirectFollowups:true, clientMessageReceipts:true}),
             accessModes: ["host", "ask", "auto-review", "read-only"],
@@ -173,6 +174,7 @@ const assert = require("node:assert/strict");
           ".html": "text/html",
           ".png": "image/png",
           ".ico": "image/x-icon",
+          ".mp3": "audio/mpeg",
           ".js": "application/javascript",
         }[path.extname(f)],
       });
@@ -234,6 +236,11 @@ const assert = require("node:assert/strict");
         reverted = true;
         result = {thread:{...thread,historyMode:"paginated"}};
         event("thread/reverted",{threadId:"a"});
+      }
+      if (voiceTest && method === "bridge/voiceStart") {
+        assert.equal(params.threadId, "new");
+        assert.equal(params.voice, "maple");
+        result = await require("./liveVoice.cjs").answer(page, params.sdp);
       }
       if (method === "turn/start" && params.threadId === "a" && reverted) {
         editedTurns++;
@@ -310,12 +317,52 @@ const assert = require("node:assert/strict");
     await connecting.waitFor({state: "detached"});
     await button("Open navigation").click();
     await checkBrandMark();
+    if (process.env.WORKSPACE_TEST_DRAWER) {
+      const cdp = await page.context().newCDPSession(page);
+      const touch = (type,x,y) => cdp.send("Input.dispatchTouchEvent",{type,touchPoints:x == null ? [] : [{x,y}]});
+      await button("Artifacts").click();
+      await button("Open navigation").click();
+      await button("Code").click();
+      await page.getByText("Project files",{exact:true}).waitFor();
+      await button("Open navigation").click();
+      await page.waitForFunction(()=>document.querySelector('[data-testid="workspace-pane"]').getBoundingClientRect().left > 339);
+      await touch("touchStart",220,420);
+      await touch("touchMove",195,420);await touch("touchMove",100,420);
+      await page.waitForFunction(() => {
+        const x = document.querySelector('[data-testid="workspace-pane"]').getBoundingClientRect().left;
+        return x > 135 && x < 335;
+      },null,{timeout:3000});
+      await touch("touchMove",15,420);await touch("touchEnd");
+      await page.waitForFunction(()=>document.querySelector('[data-testid="workspace-pane"]').getBoundingClientRect().left===0);
+      await touch("touchStart",10,420);
+      await touch("touchMove",40,420);await touch("touchMove",145,420);
+      await page.waitForFunction(() => {
+        const x = document.querySelector('[data-testid="workspace-pane"]').getBoundingClientRect().left;
+        return x > 50 && x < 225;
+      },null,{timeout:3000});
+      await touch("touchMove",270,420);await touch("touchEnd");
+      await button("Close navigation").waitFor();
+      await page.keyboard.press("Escape");
+      await button("Open navigation").waitFor();
+      await cdp.detach();
+      console.log("PASS mobile drawer gestures and destinations");
+      return;
+    }
+    if (voiceTest) {
+      await require("./liveVoice.cjs").run(page, button);
+      await page.waitForFunction(() => !workspaceSnapshot.voicePhase);
+      assert.deepEqual(errors, []);
+      assert.equal(calls.filter(method => method === "turn/start").length, 0);
+      assert.equal(calls.filter(method => method === "bridge/voiceStart").length, 1);
+      console.log("PASS full-duplex WebRTC audio, draft preservation and microphone release");
+      return;
+    }
     const updateButton = button("App updates");
     await page.waitForTimeout(170);
     const settingsBounds = await button("Settings").boundingBox();
-    assert(settingsBounds && settingsBounds.y > 0 && settingsBounds.y + settingsBounds.height < 270);
+    assert(settingsBounds && settingsBounds.y > 700 && settingsBounds.y + settingsBounds.height <= 880);
     const bounds = await updateButton.boundingBox();
-    assert(bounds && bounds.x < 32 && bounds.x + bounds.width < 420);
+    assert(bounds && bounds.x > settingsBounds.x && bounds.x + bounds.width < 340);
     const projects = button("Projects");
     const recent = button("Recent chats");
     const projectRow = button("Sample project");
@@ -634,12 +681,12 @@ const assert = require("node:assert/strict");
     const editor = page.getByLabel("Edited message");
     assert.equal(await editor.inputValue(), "Original follow-up");
     await editor.fill("Discard this change");
-    await button("Remove example.png").click();
+    await button("Remove گزارش 100%.png").click();
     await button("Cancel").click();
     assert(!calls.includes("thread/revert"));
     await editFollowUp();
     assert.equal(await editor.inputValue(), "Original follow-up");
-    await button("Remove example.png").waitFor();
+    await button("Remove گزارش 100%.png").waitFor();
     await editor.fill("Revised follow-up");
     await button("Save & resend").click();
     await page.getByText(/The chat changed/).waitFor();
@@ -762,23 +809,32 @@ const assert = require("node:assert/strict");
     );
     event('turn/started',{threadId:'new',turn:{id:'turn1',status:'inProgress'}});
     const waiting = page.getByRole("progressbar", { name: "Codex is working" });
-    await page.getByText("Codex is working…", {exact:true}).waitFor();
     await waiting.waitFor();
-    const waitingDot = waiting.getByTestId("live-dot");
-    await waitingDot.waitFor();
-    assert.equal(await waitingDot.evaluate(el => getComputedStyle(el).backgroundColor), "rgb(36, 155, 85)");
-    assert.equal(await waiting.locator("img").count(), 0);
-    const transform = await waiting.evaluate(el => getComputedStyle(el).transform);
-    await page.waitForFunction(initial => {
-      const logo = document.querySelector('[aria-label="Codex is working"]');
-      return logo && getComputedStyle(logo).transform !== initial;
-    }, transform);
-    await page.emulateMedia({reducedMotion: "reduce"});
+    assert.equal(await waiting.getByTestId("waiting-dot").count(), 3);
     await page.waitForFunction(() => {
-      const logo = document.querySelector('[aria-label="Codex is working"]');
-      return logo && getComputedStyle(logo).transform === "none";
+      const dots = document.querySelectorAll('[data-testid="waiting-dot"]');
+      return dots.length === 3 && getComputedStyle(dots[0]).opacity !== getComputedStyle(dots[1]).opacity;
     });
+    await page.emulateMedia({reducedMotion: "reduce"});
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-testid="waiting-dot"]')]
+      .every(dot => getComputedStyle(dot).opacity === "0.7"));
     const shellEvent = (method, item) => event(method, {threadId:"new", turnId:"turn1", item});
+    const summary = "Checking the available results.\n".repeat(12) + "Last summary line.";
+    shellEvent("item/started", {id:"thought", type:"reasoning", summary:[]});
+    event("item/reasoning/summaryTextDelta", {threadId:"new", turnId:"turn1", itemId:"thought", delta:summary});
+    const thinking = page.getByTestId("live-summary");
+    await thinking.waitFor();
+    await waiting.waitFor({state:"detached"});
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-testid="live-summary"] div')]
+      .some(el => el.scrollHeight > el.clientHeight && el.scrollTop > 0 && el.scrollHeight - el.scrollTop - el.clientHeight < 2));
+    shellEvent("item/completed", {id:"thought", type:"reasoning", summary:[]});
+    await thinking.waitFor({state:"detached"});
+    const folded = page.getByRole("button", {name:/^Thought for/});
+    await folded.waitFor();
+    assert.equal(await folded.getAttribute("aria-expanded"), "false");
+    await folded.click();
+    await page.getByText(summary.trim(), {exact:true}).waitFor();
+    await folded.click();
     const firstCommand = {id:"one", type:"commandExecution", command:"npm test"};
     const secondCommand = {id:"two", type:"commandExecution", command:"git diff"};
     shellEvent("item/started", {...firstCommand, status:"inProgress"});
@@ -788,8 +844,7 @@ const assert = require("node:assert/strict");
     assert.equal(await button("Running · npm test").count(), 0);
     await button("Execution details").click();
     assert.equal(await button("Execution details").getAttribute("aria-expanded"), "true");
-    shellEvent("item/completed", {id:"thought", type:"reasoning", summary:["Planning the next check"]});
-    await page.getByText("Execution details · 3", {exact:true}).waitFor();
+    await page.getByText("Execution details · 2", {exact:true}).waitFor();
     assert.equal(await button("Execution details").getAttribute("aria-expanded"), "true");
     await button("Running · npm test").click();
     event("item/commandExecution/outputDelta", {threadId:"new", turnId:"turn1", itemId:"one", delta:"Test output"});
@@ -811,13 +866,17 @@ const assert = require("node:assert/strict");
     await button("Execution details").click();
     assert.equal(await button("Completed · git diff").count(), 0);
     assert.equal(await button("Failed · npm test").count(), 1);
-    await page.getByText("Codex is working…", {exact:true}).waitFor();
     event('item/agentMessage/delta',{threadId:'new',turnId:'turn1',itemId:'live',delta:'Streaming reply'});
     await page.getByText('Streaming reply',{exact:true}).first().waitFor();
     await page.getByTestId('live-cursor').waitFor();
-    await waiting.waitFor(); // Work stays visible while reply text streams.
+    assert.equal(await waiting.count(), 0);
+    assert.equal(await page.getByTestId("incoming-text").count(), 0);
     await page.getByLabel("Live response", {exact:true}).waitFor();
     await page.emulateMedia({reducedMotion: 'no-preference'});
+    await page.getByTestId("incoming-text").waitFor();
+    event("item/agentMessage/delta", {threadId:"new", turnId:"turn1", itemId:"live", delta:" arrives softly."});
+    await page.getByTestId("incoming-text").filter({hasText:"arrives softly."}).waitFor();
+    assert.equal(await page.getByTestId("incoming-text").textContent(), " arrives softly.");
     const timeline = await page.getByTestId('live-cursor').evaluateHandle(cursor => {
       let node = cursor.parentElement;
       while (node && !["auto", "scroll"].includes(getComputedStyle(node).overflowY))
@@ -1182,7 +1241,7 @@ const assert = require("node:assert/strict");
     desktopApprovalWaiting = false;
     event("thread/status/changed", {threadId:target.id, status:{type:"active",activeFlags:[]}});
     await desktopApproval.waitFor({state:"hidden"});
-    await page.getByText("Codex is working…", {exact:true}).waitFor();
+    await waiting.waitFor();
     const composer = page.getByLabel("Message Codex", {exact:true});
     await composer.fill("Keep this draft");
     event("item/completed", {threadId:target.id, turnId:"t", item:{

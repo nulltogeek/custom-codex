@@ -11,7 +11,7 @@ function Icon({ name, color, size = 20 }) {
 
 
 
-export function ComposerToolbar({ accessAnchor, modelAnchor, s, model, effort, attach, picking, options, access, submit, stop, sendEnabled }) {
+export function ComposerToolbar({ openVoice, voiceActive, accessAnchor, modelAnchor, s, model, effort, attach, picking, options, access, submit, stop, sendEnabled }) {
   const c = useColors();
   const policy = accessChoices[s.access]?.[0] || s.access || accessChoices.host[0];
   const policyColor = s.access === "full" ? (c.dark ? "#ff954f" : "#9e4109") : c.muted;
@@ -41,6 +41,11 @@ export function ComposerToolbar({ accessAnchor, modelAnchor, s, model, effort, a
         <View style={{width:5,height:5,marginHorizontal:3,marginTop:-2,borderRightWidth:1,borderBottomWidth:1,borderColor:c.muted,transform:[{rotate:"45deg"}]}}/>
       </Pressable>
     </View>
+    {s.capabilities?.realtimeVoice && !voiceActive && <Pressable accessibilityRole="button" accessibilityLabel="Live voice"
+      disabled={!s.canSend || s.active || !!s.queue.length} onPress={openVoice}
+      style={state => [hit,{minWidth:44,opacity:s.canSend && !s.active ? 1 : 0.45,backgroundColor:highlight(state)}]}>
+      <Label style={{fontSize:13}}>Voice</Label>
+    </Pressable>}
     <Pressable accessibilityRole="button" accessibilityLabel={action} accessibilityState={{disabled:!!disabled,busy:!!busy}}
       disabled={disabled} onPress={canStop ? stop : submit} style={({pressed}) => [hit,{width:44,opacity:disabled && !busy ? 0.45 : pressed ? 0.7 : 1}]}>
       <View style={{width:28,height:28,borderRadius:14,alignItems:"center",justifyContent:"center",backgroundColor:c.dark ? "#dedede" : "#303030"}}>

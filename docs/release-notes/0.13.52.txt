@@ -1,0 +1,1 @@
+Replies now begin with three animated dots. When Codex shares a thinking summary, it scrolls in place and folds above the streaming answer. Tap the summary to read it again.

@@ -59,6 +59,19 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
     private var notificationPermission: Promise? = null
     private var notificationTarget: ResponseAlertTarget? = null
     private var activityResumed = false
+    private var voiceRequested = false
+    private var microphoneRequest: PermissionRequest? = null
+
+    private fun eligibleMicrophone(request: PermissionRequest): Boolean =
+        voiceRequested && web.url == engine && trustedOrigin(request.origin) &&
+            request.resources.contentEquals(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) &&
+            notificationState()?.optBoolean("signedIn") == true
+
+    private fun cancelMicrophone() {
+        voiceRequested = false
+        microphoneRequest?.deny()
+        microphoneRequest = null
+    }
     private var monitorSettings: Triple<String, String, Boolean>? = null
     private var monitorSynced = false
 
@@ -188,6 +201,22 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
                 }
             }
         }
+        web.settings.mediaPlaybackRequiresUserGesture = false
+        web.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest) {
+                if (!activityResumed || !eligibleMicrophone(request) || microphoneRequest != null) {
+                    request.deny()
+                } else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+                } else {
+                    microphoneRequest = request
+                    requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), VOICE_PERMISSION)
+                }
+            }
+            override fun onPermissionRequestCanceled(request: PermissionRequest) {
+                if (microphoneRequest === request) microphoneRequest = null
+            }
+        }
         root.startReactApplication(manager, "CustomCodex", null)
         web.loadUrl(engine)
     }
@@ -207,9 +236,17 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
                 WebResourceResponse("text/plain", "utf-8", 404, "File unavailable", emptyMap(), null)
             }
         }
+        if (path.startsWith("/mobile/voice-previews/")) {
+            val filename = path.removePrefix("/mobile/voice-previews/")
+            if (!Regex("[a-z0-9-]+\\.mp3").matches(filename)) return null
+            val sample = try { assets.open("voice-previews/$filename") } catch (_: java.io.FileNotFoundException) { null }
+            return if (sample != null) WebResourceResponse("audio/mpeg", null, sample)
+                else WebResourceResponse("text/plain", "utf-8", 404, "Preview unavailable", emptyMap(), null)
+        }
         val asset = when (path) {
             "/mobile/session.html" -> "session.html"
             "/mobile/session.js" -> "session.js"
+            "/mobile/voice.js" -> "voice.js"
             "/mobile/runtime.js" -> "runtime.js"
             "/mobile/file_actions.js" -> "file_actions.js"
             else -> return null
@@ -297,6 +334,13 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
     }
 
     fun dispatch(op: String, args: String, promise: Promise) {
+        if (op == "voiceStart") {
+            if (!activityResumed || web.url != engine || notificationState()?.optBoolean("signedIn") != true) {
+                promise.reject("voice", "Open the workspace to start voice."); return
+            }
+            voiceRequested = true
+        }
+        if (op == "voiceStop") cancelMicrophone()
         if (op == "snapshot") { promise.resolve(latest); return }
         if (op == "checkUpdate") { updater.check(true); promise.resolve(null); return }
         if (op == "responseNotificationStatus") { promise.resolve(notificationStatus().toString()); return }
@@ -509,6 +553,14 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, results)
+        if (requestCode == VOICE_PERMISSION) {
+            microphoneRequest?.let { request ->
+                if (results.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED && eligibleMicrophone(request))
+                    request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+                else request.deny()
+            }
+            microphoneRequest = null
+        }
         if (requestCode == RESPONSE_PERMISSION) {
             syncResponseMonitor(retry = true)
             notificationPermission?.resolve(notificationStatus().toString())
@@ -533,7 +585,14 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
     @Deprecated("Android back callback")
     override fun onBackPressed() { manager.onBackPressed() }
     override fun invokeDefaultOnBackPressed() { super.onBackPressed() }
+    override fun onStop() {
+        cancelMicrophone()
+        if (web.url == engine) web.evaluateJavascript("stopVoicePreview(); window.endWorkspaceVoice?.()", null)
+        super.onStop()
+    }
+
     override fun onDestroy() {
+        cancelMicrophone()
         uploadScope.cancel()
         notificationPermission?.reject("closed", "The workspace was closed.")
         notificationPermission = null
@@ -550,5 +609,8 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
         super.onDestroy()
     }
 
-    companion object { private const val RESPONSE_PERMISSION = 5104 }
+    companion object {
+        private const val RESPONSE_PERMISSION = 5104
+        private const val VOICE_PERMISSION = 5105
+    }
 }

@@ -34,6 +34,75 @@ class ChatRenderingTest {
         }
     }
 
+    @Test fun realtimeVoiceControlsDoNotRequireDictation() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)!!
+        ActivityScenario.launch<ReactWorkspaceActivity>(launch).use { scenario ->
+            val fixture = """(() => {
+                if (typeof workspaceSnapshot === "undefined" || !workspaceSnapshot || workspaceSnapshot.starting || !nativePort) return false;
+                receiveWorkspaceState(JSON.stringify({...workspaceSnapshot, signedIn:true, connected:true,
+                    accountId:"fixture", username:"Fixture", selected:{id:"voice",title:"Voice chat"}, capabilities:{realtimeVoice:true}, canSend:true}));
+                return true;
+            })()"""
+            val deadline = SystemClock.elapsedRealtime() + 20000
+            while (true) {
+                val evaluated = CountDownLatch(1)
+                var ready = false
+                scenario.onActivity { it.web.evaluateJavascript(fixture) { result ->
+                    ready = result == "true"
+                    evaluated.countDown()
+                } }
+                assertTrue(evaluated.await(3, TimeUnit.SECONDS))
+                if (ready) break
+                assertTrue("The session should load", SystemClock.elapsedRealtime() < deadline)
+                SystemClock.sleep(80)
+            }
+            fun waitForText(text: String): androidx.test.espresso.ViewInteraction {
+                val view = onView(withText(text))
+                val until = SystemClock.elapsedRealtime() + 5000
+                while (true) {
+                    try { view.check(matches(isDisplayed())); return view }
+                    catch (e: androidx.test.espresso.NoMatchingViewException) {
+                        if (SystemClock.elapsedRealtime() >= until) throw e
+                        SystemClock.sleep(60)
+                    }
+                }
+            }
+            waitForText("Voice").perform(click())
+            waitForText("Start voice call")
+        }
+    }
+
+    @Test fun bundledVoicePreviewPlaysWithoutACall() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)!!
+        ActivityScenario.launch<ReactWorkspaceActivity>(launch).use { scenario ->
+            fun evaluate(script: String): String {
+                val latch = CountDownLatch(1)
+                var result = ""
+                scenario.onActivity { it.web.evaluateJavascript(script) { value -> result = value; latch.countDown() } }
+                assertTrue(latch.await(3, TimeUnit.SECONDS))
+                return result
+            }
+            val deadline = SystemClock.elapsedRealtime() + 20000
+            while (evaluate("Boolean(window.codexDispatch && window.workspaceCommand && workspaceSnapshot && !workspaceSnapshot.starting && nativePort)") != "true") {
+                assertTrue("Session should initialize", SystemClock.elapsedRealtime() < deadline)
+                SystemClock.sleep(80)
+            }
+            evaluate("""receiveWorkspaceState(JSON.stringify({...workspaceSnapshot, signedIn:true, accountId:"fixture",
+                capabilities:{realtimeVoices:["maple"]}}));
+                window.codexDispatch("previewVoice", {_account:"fixture",voice:"maple"}).then(() => {
+                    window.samplePlayed = voicePreview?.source?.buffer.duration > 1 &&
+                        voicePreview.context.state === "running" && !workspaceCall;
+                });""")
+            while (evaluate("Boolean(window.samplePlayed)") != "true") {
+                assertEquals("\"\"", evaluate("voicePreviewError"))
+                assertTrue("Bundled Maple audio should play", SystemClock.elapsedRealtime() < deadline)
+                SystemClock.sleep(60)
+            }
+        }
+    }
+
     @Test fun opensMarkdownLinkInAndroid() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val ctx = instrumentation.targetContext
@@ -262,6 +331,12 @@ class ChatRenderingTest {
                 }
             }
             val edge = center("Resize sidebar")
+            drag(intArrayOf(edge[0]-45, edge[1]), -(edge[0]*0.7).toInt(), 0, 45)
+            SystemClock.sleep(300)
+            awaitDescription("Open navigation")
+            drag(intArrayOf(16, edge[1]), (edge[0]*0.8).toInt(), 0, 45)
+            awaitDescription("Resize sidebar")
+            SystemClock.sleep(300)
             drag(edge, -55, 0, 80)
             assertTrue("Dragging left should narrow the drawer", center("Resize sidebar")[0] < edge[0]-35)
             val first = center("First project")
@@ -293,6 +368,52 @@ class ChatRenderingTest {
             awaitDescription("Completed report, unread reply")
             onView(withContentDescription("Completed report, unread reply")).perform(click())
             awaitValue("window.lastSidebarAction", "open/inbox-only")
+        }
+    }
+
+    fun waitForView(matcher: org.hamcrest.Matcher<View>) {
+        val deadline = SystemClock.elapsedRealtime() + 6000
+        while (true) {
+            try { onView(matcher).check(matches(isDisplayed())); return }
+            catch (e: androidx.test.espresso.NoMatchingViewException) {
+                if (SystemClock.elapsedRealtime() >= deadline) throw e
+                SystemClock.sleep(60)
+            }
+        }
+    }
+
+    @Test fun responseActivityFollowsTheLiveTurn() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)!!
+        ActivityScenario.launch<ReactWorkspaceActivity>(launch).use { scenario ->
+            fun evaluate(script: String): String {
+                val latch = CountDownLatch(1)
+                var result = ""
+                scenario.onActivity { it.web.evaluateJavascript(script) { value -> result = value; latch.countDown() } }
+                assertTrue(latch.await(3, TimeUnit.SECONDS))
+                return result
+            }
+            val until = SystemClock.elapsedRealtime() + 20000
+            while (evaluate("Boolean(typeof workspaceSnapshot !== 'undefined' && workspaceSnapshot && !workspaceSnapshot.starting && nativePort)") != "true") {
+                assertTrue("The session should initialize", SystemClock.elapsedRealtime() < until)
+                SystemClock.sleep(60)
+            }
+            evaluate("""window.showResponse = entries => receiveWorkspaceState(JSON.stringify({...workspaceSnapshot,
+                signedIn:true, connected:true, accountId:"fixture", reading:false, active:true, activeTurn:"turn",
+                selected:{id:"fixture-chat",title:"Response test"},entries}));
+                window.summary = {id:"summary",turn:"turn",type:"reasoning",text:"Checking the results.",streaming:true};
+                window.showResponse([])""")
+            waitForView(withContentDescription("Codex is working"))
+            evaluate("showResponse([summary])")
+            waitForView(withText("Thinking"))
+            waitForView(withText("Checking the results."))
+            evaluate("""showResponse([{...summary,streaming:false,summaryDurationMs:2030},
+                {type:"agentMessage",turn:"turn",id:"answer",streaming:true,text:"Here are the results."}])""")
+            val disclosure = withContentDescription("Thought for 2 seconds")
+            waitForView(disclosure)
+            waitForView(withText(org.hamcrest.Matchers.containsString("Here are the results.")))
+            onView(disclosure).perform(click())
+            waitForView(withText("Checking the results."))
         }
     }
 
@@ -600,7 +721,7 @@ class ChatRenderingTest {
             assertTrue("Queue row must be above the composer", location("Queued follow-up")[1] < composerTop[1])
             onView(withContentDescription("Steer queued message")).check(matches(isEnabled()))
             onView(withContentDescription("Queued message options")).perform(click())
-            onView(withText("Queued message")).check(matches(isDisplayed()))
+            waitForView(withText("Queued message"))
             onView(withText("Close")).perform(click())
             // Switch this synthetic conversation to an empty new-chat snapshot.
             scenario.onActivity { activity ->

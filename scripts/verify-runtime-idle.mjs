@@ -46,7 +46,8 @@ try {
   const snapshot = await call('bridge/subscribe');
   report.loadedChats = loaded.length; report.statuses = statuses;
   report.pendingRequests = snapshot.pendingRequests.length;
-  report.idle = statuses.every(status => status === 'idle') && report.pendingRequests === 0;
+  report.voiceCalls = snapshot.voiceCalls ?? 0;
+  report.idle = report.voiceCalls === 0 && statuses.every(status => status === 'idle') && report.pendingRequests === 0;
   if (!report.idle) process.exitCode = 1;
 } catch (error) { report.failure = error.code ?? error.name; process.exitCode = 1; }
 finally {

@@ -12,7 +12,7 @@ function string(value) {
 }
 
 /** Read only the selected provider, never plugins, MCP commands, project trust or history. */
-export function selectedProvider(codexHome, environment = process.env) {
+function readProviderConfig(codexHome) {
   const tables = new Map(); let table = '';
   for (const raw of readFileSync(join(codexHome, 'config.toml'), 'utf8').split('\n')) {
     const line = raw.trim();
@@ -22,6 +22,29 @@ export function selectedProvider(codexHome, environment = process.env) {
   }
   const root = tables.get('') ?? {}, providerId = root.model_provider ?? 'openai';
   const provider = tables.get('model_providers.' + providerId) ?? tables.get('model_providers.' + JSON.stringify(providerId)) ?? {};
+  return {root, providerId, provider};
+}
+
+// Codex defaults the WebRTC sideband to api.openai.com independently of the
+// selected inference provider. A custom gateway must receive both legs.
+export function realtimeProviderArgs(codexHome) {
+  let config;
+  try { config = readProviderConfig(codexHome); }
+  catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+  const {root, providerId, provider} = config;
+  if (providerId === 'openai' || !provider.base_url) return [];
+  let base;
+  try { base = new URL(provider.base_url); } catch { return []; }
+  if (base.protocol !== 'https:' || base.username || base.password || base.search || base.hash) return [];
+  const args = [];
+  for (const name of ['experimental_realtime_ws_base_url','experimental_realtime_webrtc_call_base_url']) {
+    if (!root[name]) args.push('-c', name + '=' + JSON.stringify(base.href.replace(/\/$/, '')));
+  }
+  return args;
+}
+
+export function selectedProvider(codexHome, environment = process.env) {
+  const {root, providerId, provider} = readProviderConfig(codexHome);
   let apiKey = provider.env_key ? environment[provider.env_key] : environment.OPENAI_API_KEY;
   if (!apiKey && providerId === 'openai') {
     try { apiKey = JSON.parse(readFileSync(join(codexHome, 'auth.json'), 'utf8')).OPENAI_API_KEY; } catch {}

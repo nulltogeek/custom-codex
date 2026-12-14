@@ -208,7 +208,7 @@ class RpcConnection {
           if (frame is! Json) return;
           final waiting = _pending.remove(frame['id']);
           if (waiting == null) {
-            if (frame['type'] == 'event') onEvent(frame);
+            if (frame['type'] == 'event' || frame['type'] == 'voiceClosed') onEvent(frame);
             return;
           }
           final error = frame['error'];

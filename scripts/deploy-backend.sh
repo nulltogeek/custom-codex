@@ -4,9 +4,10 @@ set -euo pipefail
 cd "$(dirname -- "${BASH_SOURCE[0]}")/.."
 task_host=nulltogeek@192.168.1.7
 task_remote=/home/nulltogeek/Desktop/nulltogeek/custom-codex
+task_payload=(bridge node_modules package.json package-lock.json ./scripts/verify-runtime-idle.mjs)
 case "${1:---preview}" in
   --preview)
-    rsync -azni --checksum bridge node_modules package.json package-lock.json "$task_host:$task_remote/"
+    rsync -azni --relative --exclude=/node_modules/.cache/ --checksum "${task_payload[@]}" "$task_host:$task_remote/"
     echo 'Preview only. Use --apply to stage, check idleness, back up, and activate.'
     exit 0 ;;
   --apply) ;;
@@ -17,7 +18,7 @@ npm test
 task_stamp="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 task_stage="/home/nulltogeek/.local/state/custom-codex-deploy/$task_stamp"
 ssh "$task_host" "umask 077; mkdir -p '$task_stage/payload'"
-rsync -az bridge node_modules package.json package-lock.json "$task_host:$task_stage/payload/"
+rsync -az --relative --exclude=/node_modules/.cache/ "${task_payload[@]}" "$task_host:$task_stage/payload/"
 # A supplied current login stays on this machine. The check URL may be an SSH
 # tunnel; no password or session is copied into the deployment payload.
 task_idle_at=0
@@ -36,7 +37,7 @@ flock -n 9 || { echo 'Another deployment is running.' >&2; exit 1; }
 cd "$task_root"
 # Fails closed if saved login credentials are missing/obsolete or work is active.
 if [[ "$task_idle_at" == 0 ]]; then
-  "$task_node" scripts/verify-runtime-idle.mjs http://192.168.1.7:8787
+  "$task_node" "$task_stage/payload/scripts/verify-runtime-idle.mjs" http://192.168.1.7:8787
 else
   [[ "$task_idle_at" =~ ^[0-9]+$ ]] || exit 1
   task_idle_age=$(( $(date +%s) - task_idle_at ))
@@ -47,7 +48,7 @@ fi
 command -v docker >/dev/null || { echo 'Cannot check user runtime containers.' >&2; exit 1; }
 task_tenants="$(docker ps --filter name=codex-user- --format '{{.Names}}')"
 [[ -z "$task_tenants" ]] || { echo 'User runtimes exist; wait for them to close before deployment.' >&2; exit 1; }
-tar -czf "$task_stage/previous-backend.tar.gz" bridge node_modules package.json package-lock.json
+tar -czf "$task_stage/previous-backend.tar.gz" bridge node_modules package.json package-lock.json scripts/verify-runtime-idle.mjs
 task_stopped=0
 rollback() {
   if [[ "$task_stopped" == 1 ]]; then

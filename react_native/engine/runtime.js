@@ -1,6 +1,50 @@
 // Runs at the production origin in a browser or the APK's bundled session document.
 let workspaceSnapshot = null;
 let nativePort = null;
+let voicePreview = null;
+let voicePreviewError = "";
+function stopVoicePreview(error = "") {
+  const preview = voicePreview;
+  if (!preview && error === voicePreviewError) return;
+  voicePreview = null;
+  voicePreviewError = error;
+  if (preview) {
+    preview.abort.abort();
+    if (preview.source) {
+      preview.source.onended = null;
+      preview.source.stop();
+      preview.source.disconnect();
+    }
+    preview.context.close().catch(() => {});
+  }
+  voiceStateChanged();
+}
+async function playVoicePreview(params) {
+  const state = workspaceSnapshot;
+  if (!state?.signedIn || params._account !== (state.accountId ?? state.username) || workspaceCall) return;
+  const id = params.voice || "default";
+  if (!/^[a-z0-9-]+$/.test(id) || (params.voice && !state.capabilities.realtimeVoices?.includes(id))) return;
+  stopVoicePreview();
+  const Audio = window.AudioContext || window.webkitAudioContext;
+  if (!Audio) return stopVoicePreview("This device does not support audio previews.");
+  const preview = voicePreview = {id, context:new Audio(), abort:new AbortController(), account:params._account};
+  voiceStateChanged();
+  try {
+    // Resume during the tap, before the asynchronous sample load.
+    const [, response] = await Promise.all([preview.context.resume(),
+      fetch("voice-previews/" + id + ".mp3", {signal:preview.abort.signal})]);
+    if (!response.ok) throw Error("Sample unavailable");
+    const buffer = await preview.context.decodeAudioData(await response.arrayBuffer());
+    if (voicePreview !== preview) return;
+    const source = preview.source = preview.context.createBufferSource();
+    source.buffer = buffer;
+    source.connect(preview.context.destination);
+    source.onended = () => { if (voicePreview === preview) stopVoicePreview(); };
+    source.start();
+  } catch {
+    if (voicePreview === preview) stopVoicePreview("Couldn’t play this voice preview. Try again.");
+  }
+}
 const nativeUploads = new Map();
 let nativeUploadId = 0;
 const previewLimit = 8 * 1024 * 1024;
@@ -10,6 +54,10 @@ const completionBelongsToSession = item => workspaceSnapshot?.signedIn &&
   item.origin === workspaceSnapshot.serverOrigin &&
   item.account === (workspaceSnapshot.accountId ?? workspaceSnapshot.username);
 function publishWorkspaceState() {
+  workspaceSnapshot.voicePhase = typeof workspaceCall !== "undefined" ? workspaceCall?.phase || "" : "";
+  workspaceSnapshot.voiceNotice = typeof voiceNotice !== "undefined" ? voiceNotice : "";
+  workspaceSnapshot.voicePreview = voicePreview?.id ?? null;
+  workspaceSnapshot.voicePreviewError = voicePreviewError;
   workspaceSnapshot.uploadProgress =
     uploadProgress && selectionMatches(uploadProgress.scope) ? uploadProgress.value : null;
   if (nativePort) nativePort.postMessage(JSON.stringify({ state: JSON.stringify(workspaceSnapshot) }));
@@ -19,6 +67,10 @@ function publishWorkspaceState() {
 }
 window.receiveWorkspaceState = (raw) => {
   workspaceSnapshot = JSON.parse(raw);
+  if (typeof workspaceCall !== "undefined" && workspaceCall && !voiceScopeMatches(workspaceCall, workspaceSnapshot)) {
+    window.endWorkspaceVoice();
+  }
+  if (voicePreview && (!workspaceSnapshot.signedIn || voicePreview.account !== (workspaceSnapshot.accountId ?? workspaceSnapshot.username))) stopVoicePreview();
   pendingCompletions = pendingCompletions.filter(completionBelongsToSession);
   publishWorkspaceState();
 };
@@ -216,6 +268,11 @@ function selectFiles(params) {
 }
 
 window.codexDispatch = async (op, params = {}) => {
+  if (op === "previewVoice") return playVoicePreview(params);
+  if (op === "stopVoicePreview") return stopVoicePreview();
+  if (op === "voiceStart") return window.startWorkspaceVoice(params);
+  if (op === "voiceStop") return window.endWorkspaceVoice();
+  if (op === "dismissVoice") { voiceNotice = ""; voiceStateChanged(); return; }
   if (op === "snapshot") return workspaceSnapshot;
   if (op === "send" && attaching)
     throw Error("Wait for the attachment to finish before sending.");

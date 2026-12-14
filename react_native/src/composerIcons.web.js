@@ -1,3 +1,10 @@
+import chat from "../android/src/main/res/drawable-nodpi/composer_chat.png";
+import project from "../android/src/main/res/drawable-nodpi/composer_project.png";
+import code from "../android/src/main/res/drawable-nodpi/composer_code.png";
+import artifacts from "../android/src/main/res/drawable-nodpi/composer_artifacts.png";
+import search from "../android/src/main/res/drawable-nodpi/composer_search.png";
+import inbox from "../android/src/main/res/drawable-nodpi/composer_inbox.png";
+import download from "../android/src/main/res/drawable-nodpi/composer_download.png";
 import shield from "../android/src/main/res/drawable-nodpi/composer_shield.png";
 import plus from "../android/src/main/res/drawable-nodpi/composer_plus.png";
 import up from "../android/src/main/res/drawable-nodpi/composer_up.png";
@@ -11,5 +18,5 @@ import copy from "../android/src/main/res/drawable-nodpi/composer_copy.png";
 
 import trash from "../android/src/main/res/drawable-nodpi/composer_trash.png";
 
-const icons = { trash, copy, shield, plus, up, options, files, gallery, camera, clipboard };
+const icons = { chat, project, code, artifacts, search, inbox, download, trash, copy, shield, plus, up, options, files, gallery, camera, clipboard };
 export const composerIcon = name => ({ uri: icons[name] });

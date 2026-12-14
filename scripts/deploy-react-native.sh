@@ -9,11 +9,12 @@ feed=artifacts/web-apk-updates
 site=react_native/build/web
 origin=https://codex.geeksun.ir
 case "${1:---preview}" in --preview|--apply) ;; *) echo 'Use --preview or --apply' >&2; exit 2;; esac
-node scripts/publish-app-update.mjs docs/release-notes/0.13.45.txt --react-native
+node scripts/publish-app-update.mjs docs/release-notes/0.13.52.txt --react-native
 digest=$(node -p "require('./$feed/web.json').sha256")
 bundle=$(sed -nE 's|.*src="/(workspace-[A-Z0-9]+\.js)".*|\1|p' "$site/index.html")
 [[ "$bundle" =~ ^workspace-[A-Z0-9]+\.js$ ]]
-assets=(index.html favicon.ico codex-mark.png runtime.js session.js file_actions.js "$bundle")
+assets=(index.html favicon.ico codex-mark.png voice.js runtime.js session.js file_actions.js "$bundle")
+for clip in react_native/media/voice-previews/*.mp3; do assets+=("voice-previews/${clip##*/}"); done
 for asset in "${assets[@]}"; do test -s "$site/$asset"; done
 if [[ "${1:---preview}" == --preview ]]; then
   echo "Ready to publish $bundle and $digest.apk to $origin."
@@ -21,7 +22,7 @@ if [[ "${1:---preview}" == --preview ]]; then
 fi
 stage=$(ssh -o BatchMode=yes "$target" "mktemp -d '$web/releases/react-native-XXXXXXXX'")
 [[ "$stage" =~ /releases/react-native-[a-zA-Z0-9]+$ ]]
-(cd "$site" && rsync -a --checksum "${assets[@]}" "$target:$stage/")
+(cd "$site" && rsync -a --relative --checksum "${assets[@]}" "$target:$stage/")
 ssh "$target" "mkdir '$stage/downloads'"
 rsync -a --checksum "$feed/$digest.apk" "$feed/web.json" "$target:$stage/downloads/"
 # Validate the complete release on the host before activating it.

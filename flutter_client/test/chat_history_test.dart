@@ -27,6 +27,42 @@ Json _turn(String id) => {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'saved chat links tolerate Unicode and malformed percent escapes',
+    () async {
+      const links = {
+        'گزارش.pdf': 'گزارش.pdf',
+        'نتیجه%20%D9%86%DB%8C%D9%85%25.pdf': 'نتیجه نیم%.pdf',
+        '100%': '100%',
+        '50%xx%20done.txt': '50%xx done.txt',
+        'bad%FF.txt': 'bad%FF.txt',
+        'once%2520only.txt': 'once%20only.txt',
+      };
+      final controller = HistoryController((method, _) async {
+        if (method == 'thread/read') {
+          return {
+            'thread': {'id': 'thread', 'historyMode': 'legacy'},
+          };
+        }
+        final turn = _turn('saved');
+        turn['items'][0]['text'] = links.keys
+            .map((name) => '[File](/tmp/$name)')
+            .join('\n');
+        return {
+          'data': [turn],
+        };
+      });
+      addTearDown(controller.dispose);
+      await controller.openChat({'id': 'thread'});
+      final files = controller.timeline.entries['item-saved']!.files;
+      expect(files.map((file) => file.filename).toList(), links.values);
+      expect(
+        files.map((file) => file.source),
+        links.keys.map((name) => '/tmp/$name'),
+      );
+    },
+  );
+
   test('loads metadata and a bounded legacy turn page together', () async {
     final metadata = Completer<Json>();
     final page = Completer<Json>();

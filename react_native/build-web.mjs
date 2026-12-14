@@ -1,5 +1,5 @@
 import { build } from "esbuild";
-import { mkdir, writeFile, copyFile, readFile } from "node:fs/promises";
+import { mkdir, writeFile, copyFile, readFile, cp } from "node:fs/promises";
 const out = process.env.CODEX_WEB_BUILD_DIRECTORY || "build/web";
 await mkdir(out, { recursive: true });
 const result = await build({
@@ -30,8 +30,9 @@ const main = Object.keys(result.metafile.outputs)
   .find((name) => name.endsWith(".js"))
   .split("/")
   .pop();
-for (const file of ["file_actions.js", "runtime.js", "session.js"])
+for (const file of ["file_actions.js", "voice.js", "runtime.js", "session.js"])
   await copyFile("build/android/" + file, out + "/" + file);
+await cp("media/voice-previews", out + "/voice-previews", {recursive:true});
 await copyFile("../flutter_client/android_web/src/main/res/drawable-nodpi/codex_mark.png", out + "/codex-mark.png");
 await copyFile("web/favicon.ico", out + "/favicon.ico");
 await writeFile(
@@ -45,5 +46,5 @@ await writeFile(
 @media(prefers-reduced-motion:no-preference){#boot{animation:boot-pulse 1.1s ease-in-out infinite}}
 @keyframes boot-pulse{50%{transform:scale(.88)}}
 </style></head>
-<body><div id="root"><img id="boot" src="/codex-mark.png" alt="Loading Codex"></div><script src="/file_actions.js"></script><script src="/runtime.js"></script><script src="/session.js"></script><script src="/${main}"></script></body></html>`,
+<body><div id="root"><img id="boot" src="/codex-mark.png" alt="Loading Codex"></div><script src="/file_actions.js"></script><script src="/voice.js"></script><script src="/runtime.js"></script><script src="/session.js"></script><script src="/${main}"></script></body></html>`,
 );

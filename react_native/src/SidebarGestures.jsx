@@ -55,7 +55,7 @@ function pageY(event) {
   return (touch.changedTouches?.[0] ?? touch).pageY;
 }
 
-export function SortableRows({ items, selected, title, activate, save, lockScroll, showActivity = false }) {
+export function SortableRows({ items, selected, title, activate, save, lockScroll, leading, showActivity = false }) {
   const c = useColors(), {fontScale} = useWindowDimensions();
   const height = Math.max(44, Math.ceil(22 * fontScale) + 16);
   const gesture = useRef(null), [drag, paint] = useState(null);
@@ -135,6 +135,7 @@ export function SortableRows({ items, selected, title, activate, save, lockScrol
           },
         })}
         style={{flex:1, paddingStart:10, flexDirection:"row", alignItems:"center", gap:7, ...(web && {userSelect:"none"})}}>
+        {leading}
         <Label numberOfLines={1} style={{flex:1, fontWeight:selected === item.id ? "600" : "400"}}>{label}</Label>
         {showActivity && <SidebarChatStatus chat={item} />}
       </Pressable>
@@ -151,7 +152,7 @@ export function SortableRows({ items, selected, title, activate, save, lockScrol
           }})}
         style={{width:44, alignItems:"center", justifyContent:"center",
           ...(web && {touchAction:"none", userSelect:"none", cursor:held ? "grabbing" : "grab"})}}>
-        <Label style={{color:c.muted}}>⠿</Label>
+        <Label style={{color:c.muted}}>{leading ? "···" : "⠿"}</Label>
       </View>
     </View>;
   })}

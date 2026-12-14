@@ -11,6 +11,7 @@ import { Broker, HUMAN_REQUESTS } from './broker.mjs';
 import { createHost } from './host.mjs';
 import { createUserAuthentication } from './users.mjs';
 import { ReplyInbox } from './reply-inbox.mjs';
+import { realtimeProviderArgs } from './provider-gateway.mjs';
 import { createTenantPool } from './tenants.mjs';
 const execute = promisify(execFile);
 
@@ -87,7 +88,7 @@ export async function startRuntime({ backendPath, backendArgs = ['app-server', '
     if (message.method !== 'thread/revert') return writeBackend(message);
     void revert(message);
     return true;
-  }, desktop: owner, authorize, inbox,
+  }, desktop: owner, authorize, inbox, realtimeCall: spawnCommand ? null : call,
     onResult(method, _result, threadId) {
       if (inbox && method === 'thread/delete') {
         try { inbox.remove(threadId); } catch { console.error('Could not remove deleted chat from the inbox'); }
@@ -176,7 +177,7 @@ export async function startStandalone({
   let pool, host;
   const authentication = createUserAuthentication({ accountFile, initialLoginFile, username, usersFile, browserOrigin,
     onUserDisabled: id => { void pool?.stop(id); }, onUserDeleted: id => pool?.retire(id) });
-  const runtime = await startRuntime({ backendPath, backendArgs, codexHome, cwd, backendVersion, startupTimeoutMs,
+  const runtime = await startRuntime({ backendPath, backendArgs: [...backendArgs, ...realtimeProviderArgs(codexHome)], codexHome, cwd, backendVersion, startupTimeoutMs,
     inboxFile: join(dirname(accountFile), 'reply-inbox.sqlite'),
     onStopped: () => { host?.close(); void pool?.close(); } });
   pool = createTenantPool({ directory: tenantDirectory, ownerHome: codexHome, backendPath, backendVersion,

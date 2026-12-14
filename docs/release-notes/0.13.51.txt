@@ -1,0 +1,1 @@
+Swipe from the left edge to reveal the phone sidebar, or swipe left to close it. Chats, Projects, Code and Artifacts are together at the top, with New chat at the bottom.

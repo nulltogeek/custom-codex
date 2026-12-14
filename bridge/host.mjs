@@ -288,10 +288,14 @@ export function createHost({ broker, token, authentication, port = 8787, bindAdd
       }
       catch { return reply(503, { error: 'Local history catalogue unavailable for this backend version' }); }
     }
-    if (req.url === '/v1/host') return reply(200, { name: hostname(), backendPid, backendVersion,
-      user: session?.user, bridgeVersion: '2', runtimeMode, codexHome, configFile: join(codexHome, 'config.toml'), ready: broker.ready, epoch: broker.epoch,
-      capabilities: { ...context.capabilities, clientMessageReceipts: runtimeMode === 'desktop-companion', inPlaceMessageEdits: runtimeMode === 'standalone', chatFiles: ['standalone','desktop-companion'].includes(runtimeMode), projectFiles: ['standalone','desktop-companion'].includes(runtimeMode), userManagement: runtimeMode !== 'desktop-companion' && session?.user?.role === 'admin', userDeletion: runtimeMode !== 'desktop-companion' && session?.user?.role === 'admin' && typeof authentication?.deleteUser === 'function', registration: Boolean(authentication?.signupEnabled), workspaceRoot: context.workspaceRoot ?? null, passwordChange: Boolean(authentication?.canChangePassword), attachments: true, appUpdates: true, maxUploadBytes: MAX_BUFFERED_UPLOAD, maxStreamingUploadBytes: MAX_UPLOAD, mobileModes: runtimeMode === 'desktop-companion' ? ['codex'] : ['codex', 'chat'], accessModes: runtimeMode === 'desktop-companion' ? ['host'] : context.workspaceRoot ? ['host', 'ask', 'auto-review', 'read-only'] : ['host', 'ask', 'auto-review', 'read-only', 'full'] },
-      initialization: { resultReceived: Boolean(broker.initResult), notificationReceived: broker.desktopNotificationSeen, errorCode: broker.initializationError } });
+    if (req.url === '/v1/host') {
+      const realtimeVoices = broker.ready && broker.voice ? await broker.voice.listVoices() : [];
+      if (!authorized(req)) return reply(401, { error: 'Authentication required' });
+      return reply(200, { name: hostname(), backendPid, backendVersion,
+        user: session?.user, bridgeVersion: '2', runtimeMode, codexHome, configFile: join(codexHome, 'config.toml'), ready: broker.ready, epoch: broker.epoch,
+        capabilities: { ...context.capabilities, realtimeVoice: Boolean(broker.voice), realtimeVoices, clientMessageReceipts: runtimeMode === 'desktop-companion', inPlaceMessageEdits: runtimeMode === 'standalone', chatFiles: ['standalone','desktop-companion'].includes(runtimeMode), projectFiles: ['standalone','desktop-companion'].includes(runtimeMode), userManagement: runtimeMode !== 'desktop-companion' && session?.user?.role === 'admin', userDeletion: runtimeMode !== 'desktop-companion' && session?.user?.role === 'admin' && typeof authentication?.deleteUser === 'function', registration: Boolean(authentication?.signupEnabled), workspaceRoot: context.workspaceRoot ?? null, passwordChange: Boolean(authentication?.canChangePassword), attachments: true, appUpdates: true, maxUploadBytes: MAX_BUFFERED_UPLOAD, maxStreamingUploadBytes: MAX_UPLOAD, mobileModes: runtimeMode === 'desktop-companion' ? ['codex'] : ['codex', 'chat'], accessModes: runtimeMode === 'desktop-companion' ? ['host'] : context.workspaceRoot ? ['host', 'ask', 'auto-review', 'read-only'] : ['host', 'ask', 'auto-review', 'read-only', 'full'] },
+        initialization: { resultReceived: Boolean(broker.initResult), notificationReceived: broker.desktopNotificationSeen, errorCode: broker.initializationError } });
+    }
     if (req.url === '/v1/projects') {
       try { return await replyCatalogue(context.readProjects ? await context.readProjects() : readProjects(codexHome, liveProjects())); }
       catch { return reply(503, { error: 'Your project catalogue is temporarily unavailable' }); }

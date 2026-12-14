@@ -94,6 +94,8 @@ class ChatController extends ChangeNotifier {
   int sendVersion = 0;
   String endpoint = 'https://codex.geeksun.ir';
 
+  int get composerGeneration => _composerGeneration;
+  void Function(Json frame)? onVoiceClosed;
   String get threadId => str(selected?['id']);
   String get title => selected == null ? 'New chat' : threadTitle(selected!);
   String get username => str(user?['username']);
@@ -517,7 +519,12 @@ class ChatController extends ChangeNotifier {
     try {
       final rpc = await api.connect(
         (frame) {
-          if (_connection == connection) _event(frame);
+          if (_connection != connection) return;
+          if (frame['type'] == 'voiceClosed') {
+            onVoiceClosed?.call(frame);
+          } else {
+            _event(frame);
+          }
         },
         (code) {
           if (_connection == connection) _disconnected(code);
@@ -819,7 +826,7 @@ class ChatController extends ChangeNotifier {
     final firstReplyDelta =
         method == 'item/agentMessage/delta' &&
         timeline.entries[str(params['itemId'])]?.streaming != true;
-    timeline.apply(method, params);
+    timeline.apply(method, params, live: connected && sequence > _replayThrough && !reading);
     if (_streamDeltas.contains(method) && !firstReplyDelta) {
       _streamUpdate ??= Timer(streamInterval, _change);
     } else {
@@ -1713,6 +1720,54 @@ class ChatController extends ChangeNotifier {
     }
   }
 
+  Future<Json> _startChat(Json options, String chosenModel) {
+    final project = projects
+        .where((p) => p['id'] == projectId)
+        .firstOrNull;
+    final roots = (project?['rootPaths'] as List?)?.whereType<String>();
+    final directory =
+        roots?.firstOrNull ?? str(capabilities['workspaceRoot']);
+    return call('thread/start', {
+      'historyMode': capabilities['inPlaceMessageEdits'] == true ? 'paginated' : 'legacy',
+      ...options,
+      if (project != null) 'projectId': project['id'],
+      if (directory.isNotEmpty) 'cwd': directory,
+      if (chosenModel.isNotEmpty) 'model': chosenModel,
+    });
+  }
+
+  Future<String> prepareVoiceChat() async {
+    if (!canSend || active || capabilities['realtimeVoice'] != true) {
+      throw const BridgeException('Realtime voice is unavailable in this chat.');
+    }
+    final selection = _selection, connection = _connection;
+    bool current() => selection == _selection && connection == _connection && !_disposed;
+    final options = _turnOptions();
+    sending = true;
+    _change();
+    try {
+      if (threadId.isEmpty) {
+        final draftKey = _draftId;
+        final result = await _startChat(options, model);
+        if (!current()) throw const BridgeException('The open chat changed.');
+        final chat = object(result['thread']);
+        if (str(chat['id']).isEmpty) throw const BridgeException('Could not create a voice chat.');
+        selected = {...chat, 'name': 'Voice chat'};
+        chats = [selected!, ...chats.where((c) => c['id'] != threadId)];
+        _rememberChat(selected!);
+        _saveChatOptions(threadId);
+        _saveDraft(_scope, threadId, draft);
+        _saveDraft(_scope, draftKey, '');
+      } else {
+        final ready = await _readyThread(threadId, options, current);
+        if (ready == null || !current()) throw const BridgeException('Open an idle chat to start voice.');
+      }
+      return threadId;
+    } finally {
+      if (!_disposed && connection == _connection) { sending = false; _change(); }
+    }
+  }
+
   Future<bool> _sendInput(
     List<Json> input, {
     required String expectedTurn,
@@ -1746,19 +1801,7 @@ class ChatController extends ChangeNotifier {
         });
       } else {
         if (id.isEmpty) {
-          final project = projects
-              .where((p) => p['id'] == projectId)
-              .firstOrNull;
-          final roots = (project?['rootPaths'] as List?)?.whereType<String>();
-          final directory =
-              roots?.firstOrNull ?? str(capabilities['workspaceRoot']);
-          final started = await call('thread/start', {
-            'historyMode': capabilities['inPlaceMessageEdits'] == true ? 'paginated' : 'legacy',
-            ...options,
-            if (project != null) 'projectId': project['id'],
-            if (directory.isNotEmpty) 'cwd': directory,
-            if (chosenModel.isNotEmpty) 'model': chosenModel,
-          });
+          final started = await _startChat(options, chosenModel);
           final thread = object(started['thread']);
           id = str(thread['id']);
           if (id.isEmpty)

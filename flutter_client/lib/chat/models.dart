@@ -62,10 +62,12 @@ String sentInputName(Json input) {
 }
 
 class Entry {
-  Entry(this.raw, this.turn, {this.streaming = false});
+  Entry(this.raw, this.turn, {this.streaming = false, this.summaryTimer, this.summaryDuration});
   final Json raw;
   final String turn;
   final bool streaming;
+  final Stopwatch? summaryTimer;
+  final Duration? summaryDuration;
   String get id => str(raw['id']);
   String get type => str(raw['type']);
   late final String text = _readText();
@@ -150,15 +152,18 @@ class Artifact {
           'png';
       return 'image.$subtype';
     }
-    var path = source
+    final path = source
         .split(RegExp('[?#]'))
         .first
-        .replaceFirst(RegExp(r':\d+(?::\d+)?$'), '');
-    try {
-      path = Uri.decodeComponent(path);
-    } on FormatException {
-      /* keep literal */
-    }
+        .replaceFirst(RegExp(r':\d+(?::\d+)?$'), '')
+        .replaceAllMapped(RegExp(r'(?:%[0-9a-fA-F]{2})+'), (match) {
+          final bytes = match[0]!;
+          try {
+            return Uri.decodeComponent(bytes);
+          } on FormatException {
+            return bytes; // Keep invalid UTF-8 readable as written.
+          }
+        });
     final base = path
         .split('/')
         .last
@@ -299,10 +304,23 @@ class Timeline {
         local.inputSignature == remote.inputSignature;
   }
 
-  void _putItem(Json raw, String turn) {
+  void _putItem(Json raw, String turn, {bool startSummary = false, bool finishSummary = false}) {
     final id = str(raw['id']);
     if (id.isEmpty) return;
-    final entry = Entry(raw, turn);
+    final previous = entries[id];
+    final summary = raw['type'] == 'reasoning' && previous?.turn == turn
+        ? previous : null;
+    // Some completions contain only metadata. Retain the streamed public summary.
+    if (summary != null && summary.text.isNotEmpty && readable(raw['summary']).trim().isEmpty) {
+      raw = {...raw, 'summary': summary.raw['summary']};
+    }
+    final timer = summary?.summaryTimer;
+    if (finishSummary) timer?.stop();
+    final entry = Entry(raw, turn,
+      streaming: startSummary,
+      summaryTimer: startSummary ? (timer ?? (Stopwatch()..start())) : null,
+      summaryDuration: (finishSummary ? timer?.elapsed : null) ?? summary?.summaryDuration,
+    );
     if (entry.type == 'userMessage' && !entries.containsKey(id)) {
       for (final localId in _local.keys.toList()) {
         final local = entries[localId];
@@ -345,7 +363,7 @@ class Timeline {
     }
   }
 
-  void apply(String method, Json params) {
+  void apply(String method, Json params, {bool live = false}) {
     final turn = str(
       params['turnId'] ?? object(params['turn'])['id'] ?? active,
     );
@@ -363,7 +381,10 @@ class Timeline {
     }
     if (method == 'item/started' || method == 'item/completed') {
       final raw = object(params['item']);
-      _putItem(raw, turn);
+      _putItem(raw, turn,
+        startSummary: live && method == 'item/started' && raw['type'] == 'reasoning',
+        finishSummary: live && method == 'item/completed' && raw['type'] == 'reasoning',
+      );
       return;
     }
     final id = str(params['itemId']);
@@ -385,7 +406,8 @@ class Timeline {
     entries[id] = Entry(
       {...?previous?.raw, 'type': type, 'id': id, field: nextText},
       turn,
-      streaming: type == 'agentMessage',
+      streaming: type == 'agentMessage' || (live && type == 'reasoning'),
+      summaryTimer: previous?.summaryTimer,
     );
   }
 }

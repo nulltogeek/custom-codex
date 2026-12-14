@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
+import { RealtimeVoice } from './realtime-voice.mjs';
 import { mobileOptions } from './mobile-options.mjs';
 
 export const HUMAN_REQUESTS = new Set([
@@ -26,10 +27,11 @@ const key = id => `${typeof id}:${JSON.stringify(id)}`;
 /** One host-initialized upstream connection, with independently routed client IDs.
  * The historical 'desktop' role is also used by the standalone local initializer. */
 export class Broker {
-  constructor({ upstream, desktop, inbox, maxEvents = 2048, maxBytes = 8 * 1024 * 1024, onResult = () => {}, onNotification = () => {}, authorize = () => {} }) {
+  constructor({ upstream, desktop, inbox, realtimeCall, maxEvents = 2048, maxBytes = 8 * 1024 * 1024, onResult = () => {}, onNotification = () => {}, authorize = () => {} }) {
     this.upstream = upstream; this.desktop = desktop; this.onResult = onResult;
     this.onNotification = onNotification;
     this.authorize = authorize;
+    this.voice = realtimeCall && new RealtimeVoice(realtimeCall, (client, frame) => this.sendTo(client, frame));
     this.inbox = inbox;
     this.epoch = randomUUID(); this.sequence = 0; this.serial = 0;
     this.ready = false; this.initResult = null;
@@ -44,11 +46,12 @@ export class Broker {
   removeClient(id) {
     this.lastActivityAt = Date.now();
     this.clients.delete(id);
+    void this.voice?.stop(id);
     // A disconnected caller's mutation remains upstream. It is never retried.
     for (const request of this.requests.values()) if (request.client === id) request.client = null;
   }
   snapshot() {
-    return { epoch: this.epoch, sequence: this.sequence, ready: this.ready,
+    return { epoch: this.epoch, sequence: this.sequence, ready: this.ready, voiceCalls: this.voice?.sessions.size ?? 0,
       pendingRequests: [...this.serverRequests.values()].filter(r => HUMAN_REQUESTS.has(r.method))
         .map(({ requestId, method, params }) => ({ requestId, method, params })) };
   }
@@ -126,6 +129,15 @@ export class Broker {
         }
         if (method === 'initialized') return;
         if (!((typeof id === 'string' && id.length <= 256) || Number.isSafeInteger(id))) { this.error(client, null, -32600, 'Mobile requests require a short string or integer ID'); return; }
+        if (method === 'bridge/voiceStart' || method === 'bridge/voiceStop') {
+          if (!this.voice || !this.ready || !this.clients.get(client)?.subscribed) {
+            this.error(client, id, -32601, 'Realtime voice is unavailable for this workspace.'); return;
+          }
+          const operation = method === 'bridge/voiceStart' ? this.voice.start(client, params) : this.voice.stop(client, params.callId);
+          Promise.resolve(operation).then(result => this.sendTo(client, {id, result:result ?? {}}),
+            error => this.error(client, id, -32000, error.message));
+          return;
+        }
         if (!PHONE_METHODS.has(method)) { this.error(client, id, -32601, 'Method is outside the mobile client interface'); return; }
         try { this.authorize(method, params); }
         catch (error) { this.error(client, id, -32602, error.message); return; }
@@ -205,6 +217,9 @@ export class Broker {
   }
   receive(message) {
     this.lastActivityAt = Date.now();
+    if (message?.method?.startsWith('thread/realtime/') && message.id === undefined && this.voice) {
+      this.voice.notification(message.method, message.params); return;
+    }
     if (message?.method === 'turn/started') this.activeTurns.add(message.params?.threadId);
     if (message?.method === 'turn/completed') this.activeTurns.delete(message.params?.threadId);
     if (message?.method === 'thread/status/changed' && message.params?.status?.type === 'active') this.activeTurns.add(message.params?.threadId);

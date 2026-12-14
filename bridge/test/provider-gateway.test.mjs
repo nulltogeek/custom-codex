@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createProviderGateway, selectedProvider } from '../provider-gateway.mjs';
+import { createProviderGateway, selectedProvider, realtimeProviderArgs } from '../provider-gateway.mjs';
 import { createTenantPool } from '../tenants.mjs';
 import { protocolFrames } from '../standalone.mjs';
 import { once } from 'node:events';
@@ -15,6 +15,10 @@ test('selected provider imports only model URL/settings and keeps server credent
   const settings = selectedProvider(root, { COMPANY_KEY: 'fixture-key' });
   assert.deepEqual(settings, { model: 'fixture-model', effort: 'high', baseUrl: 'https://provider.example/v1', apiKey: 'fixture-key' });
   assert.throws(() => selectedProvider(root, {}), /API key/);
+  assert.deepEqual(realtimeProviderArgs(root), [
+    '-c', 'experimental_realtime_ws_base_url="https://provider.example/v1"',
+    '-c', 'experimental_realtime_webrtc_call_base_url="https://provider.example/v1"',
+  ]);
 });
 
 test('gateway requires per-runtime credentials, limits paths/concurrency, streams replies and revokes access', async () => {

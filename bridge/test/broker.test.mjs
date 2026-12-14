@@ -331,3 +331,44 @@ test('phone deletion uses the upstream API, rejects extra fields and never retri
   h.broker.removeClient('phone'); h.broker.receive({ id: request.id, result: {} });
   assert.equal(h.upstream.length, before + 1); assert.equal(h.broker.requests.size, 0);
 });
+
+test('live voice choices come from the V3 runtime and the selected voice starts the call', async () => {
+  const calls = [];
+  const h = harness({realtimeCall: async (method, params) => {
+    calls.push({method, params});
+    return method.endsWith('/listVoices') ? {voices:{v2:['echo'], v3:['maple']}} : {};
+  }});
+  h.initialize();
+  const offer = {threadId:'a', callId:'c', sdp:'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n'};
+  assert.deepEqual(await h.broker.voice.listVoices(), ['maple']);
+  await assert.rejects(h.broker.voice.start('phone', {...offer, voice:'echo'}), /available live voice/);
+  const call = h.broker.voice.start('phone', {...offer, voice:'maple'});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.at(-1).params.voice, 'maple');
+  h.broker.receive({method:'thread/realtime/sdp', params:{threadId:'a', sdp:'answer'}});
+  await call;
+  await h.broker.voice.stop('phone', 'c');
+});
+
+test('realtime SDP is scoped to one socket and disconnect stops its call', async () => {
+  const calls = [];
+  const h = harness({realtimeCall: async (method, params) => { calls.push({method, params}); return {}; }});
+  h.initialize();
+  const other = [];
+  h.broker.addClient('other', msg => other.push(msg));
+  h.broker.accept('other', {id:1, method:'bridge/subscribe',params:{}});
+  const offer = {callId:'voice1',threadId:'my-chat',sdp:'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n'};
+  h.broker.accept('phone',{id:2,method:'bridge/voiceStart',params:offer});
+  h.broker.accept('other',{id:2,method:'bridge/voiceStop',params:{callId:offer.callId}});
+  h.broker.receive({method:'thread/realtime/sdp', params:{threadId:'my-chat',sdp:'answer'}});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].params.version,'v3');
+  assert.equal(Object.hasOwn(calls[0].params, 'voice'), false);
+  assert.equal(h.phone.at(-1).result.sdp,'answer');
+  assert(!JSON.stringify([...other, ...h.broker.events]).includes('answer'));
+  h.broker.removeClient('phone');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.at(-1).method,'thread/realtime/stop');
+  assert.equal(h.broker.snapshot().voiceCalls,0);
+});

@@ -1,0 +1,1 @@
+Chats now open when attachment or linked filenames contain Persian characters or literal percent signs.

@@ -4,6 +4,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <application android:name=".CodexApplication" android:label="Codex" android:icon="@mipmap/codex_launcher" android:roundIcon="@mipmap/codex_launcher"
         android:theme="@style/Theme.AppCompat.DayNight.NoActionBar"
         android:allowBackup="false" android:usesCleartextTraffic="false">

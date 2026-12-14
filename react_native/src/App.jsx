@@ -4,7 +4,6 @@ import {
   BackHandler,
   Image,
   KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
   RefreshControl,
@@ -29,9 +28,10 @@ import {
   themes,
   useColors,
 } from "./ui";
-import { Entrance, Motion, speeds, useReducedMotion } from "./motion";
+import { Motion, speeds, useReducedMotion } from "./motion";
 import BrowserUpdate from "./BrowserUpdate";
 import Sidebar from "./Sidebar";
+import WorkspaceDrawer from "./WorkspaceDrawer";
 import SidebarChatStatus, { chatStatusLabel } from "./SidebarChatStatus";
 import { SidebarSizer } from "./SidebarGestures";
 import Chat from "./Chat";
@@ -39,6 +39,7 @@ import { accessChoices, Choice } from "./ComposerPopover";
 import Files from "./Files";
 import ApkDownload from "./ApkDownload";
 import ResponseNotificationSettings from "./ResponseNotificationSettings";
+import previewVoices from "./previewVoices.json";
 
 function ChatDefaults({ s, act }) {
   const [field, setField] = useState(null);
@@ -65,6 +66,39 @@ function ChatDefaults({ s, act }) {
           act("chatDefault", {field, value:id});
           setField(null);
         }}/>)}
+    </Sheet>}
+  </Card>;
+}
+
+function LiveVoiceSettings({ s, act }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (open) return () => { dispatch("stopVoicePreview").catch(() => {}); };
+  }, [open]);
+  const label = id => id ? id[0].toUpperCase() + id.slice(1) : "Provider default";
+  return <Card>
+    <Label variant="heading">Live voice</Label>
+    <Label variant="muted">Choose the voice you hear on your next call.</Label>
+    <Button label={"Speaking voice, " + label(s.callVoice)} onPress={() => setOpen(true)}>
+      {label(s.callVoice)} ›
+    </Button>
+    {open && <Sheet dock title="Speaking voice" close={() => setOpen(false)}>
+      {!!s.voicePreviewError && <Label variant="error" accessibilityLiveRegion="polite">{s.voicePreviewError}</Label>}
+      {["", ...s.capabilities.realtimeVoices].map(id => {
+        const playing = s.voicePreview === (id || "default");
+        return <Row key={id}>
+          <View style={{flex:1}}>
+            <Choice label={label(id)} selected={s.callVoice === id} onPress={() => {
+              act("callVoice", {value:id});
+              setOpen(false);
+            }}/>
+          </View>
+          {previewVoices.includes(id || "default") ? <Button quiet label={(playing ? "Stop preview for " : "Preview ") + label(id)}
+            onPress={() => playing ? act("stopVoicePreview") : act("previewVoice", {voice:id})}>
+            {playing ? "Stop" : "Preview"}
+          </Button> : <Label variant="muted">Preview unavailable</Label>}
+        </Row>;
+      })}
     </Sheet>}
   </Card>;
 }
@@ -146,6 +180,9 @@ function Workspace({ s, request, act, report }) {
   const [page, G] = useState(s.selected ? "Conversation" : "Chats"),
     [menu, M] = useState(null),
     [drawer, D] = useState(false);
+  useEffect(() => {
+    if (s.voicePhase && (page !== "Conversation" || drawer || menu)) act("voiceStop");
+  }, [s.voicePhase, page, drawer, menu]);
   const [dismissedApprovals, setDismissedApprovals] = useState([]);
   const approvalAlert = s.connected && (s.approvalAlerts || []).find(alert =>
     !dismissedApprovals.includes(alert.key) &&
@@ -163,6 +200,7 @@ function Workspace({ s, request, act, report }) {
     [fileProject, fp] = useState(null);
   const timer = useRef(null),
     filesBack = useRef(null),
+    fileOrigin = useRef("Projects"),
     restore = useRef(!s.selected),
     stamp = useRef(0);
   const project = s.projects.find(
@@ -299,6 +337,7 @@ function Workspace({ s, request, act, report }) {
     );
   }
   function fileScreen(p) {
+    fileOrigin.current = page;
     fp(p);
     G("Files");
     M(null);
@@ -335,6 +374,8 @@ function Workspace({ s, request, act, report }) {
   const navContent = (
     <>
     <Sidebar
+      compact={!wide}
+      width={sidebarWidth}
       s={s}
       page={page}
       nav={nav}
@@ -393,7 +434,7 @@ function Workspace({ s, request, act, report }) {
         project={fileProject}
         request={request}
         setBack={filesBack}
-        close={() => G(s.selected ? "Conversation" : "Projects")}
+        close={() => G(fileOrigin.current)}
       />
     ) : (
       <ScrollView
@@ -445,6 +486,7 @@ function Workspace({ s, request, act, report }) {
               </Row>
             </Card>
             <ChatDefaults s={s} act={act} />
+            {!!s.capabilities.realtimeVoices?.length && <LiveVoiceSettings s={s} act={act} />}
             <Card>
               <Label variant="heading">Appearance</Label>
               <Row>
@@ -503,6 +545,22 @@ function Workspace({ s, request, act, report }) {
                 {s.apkVersion ? "Check for updates" : "Download APK"}
               </Button>
             </Card>
+          </>
+        ) : page === "Code" ? (
+          <>
+            <Label variant="heading">Project files</Label>
+            {s.projects.filter(p => p.rootPaths?.length).map(p =>
+              <Button key={p.id} onPress={() => fileScreen(p)}>{p.name}</Button>)}
+            {!s.projects.some(p => p.rootPaths?.length) && <Label variant="muted">No project folders yet.</Label>}
+          </>
+        ) : page === "Artifacts" ? (
+          <>
+            <Label variant="heading">{s.selected?.title || "Chat artifacts"}</Label>
+            {s.entries.filter(e => e.type !== "userMessage").flatMap(e => (e.files || []).map((f,i) =>
+              <Button key={e.id + ":" + i} onPress={() => preview(f.name,{item:e.id,index:i})}>{f.name}</Button>))}
+            {!s.entries.some(e => e.type !== "userMessage" && e.files?.length) &&
+              <Label variant="muted">{s.selected ? "No files in the loaded replies." : "Open a chat to see files from its replies."}</Label>}
+            {!!s.older && <Button onPress={() => act("older")}>Load earlier replies</Button>}
           </>
         ) : page === "Projects" ? (
           <>
@@ -617,15 +675,9 @@ function Workspace({ s, request, act, report }) {
       </ScrollView>
     );
   return (
-    <View style={{ flex: 1, flexDirection: "row" }}>
-      {wide && sidebar && page !== "Files" && (
-        <View
-          style={{ width: sidebarWidth }}
-        >
-          {navContent}
-        </View>
-      )}
-      <View style={{ flex: 1, minWidth: 0 }}>
+    <View style={{flex:1}}>
+      <WorkspaceDrawer wide={wide} enabled={page !== "Files"} open={drawer} desktopOpen={sidebar}
+        setOpen={D} width={sidebarWidth} panel={navContent}>
         <Row
           style={{
             backgroundColor: c.bg,
@@ -724,40 +776,7 @@ function Workspace({ s, request, act, report }) {
             </View>
           )}
         </View>
-      </View>
-      {drawer && !wide && (
-        <Modal
-          transparent
-          animationType="none"
-          visible
-          onRequestClose={() => D(false)}
-        >
-          <View
-            style={{
-              flex: 1,
-              flexDirection: "row",
-              backgroundColor: "#101d1980",
-            }}
-          >
-            <Entrance
-              drawer
-              accessibilityViewIsModal
-              style={{
-                width: sidebarWidth,
-                backgroundColor: c.panel,
-
-              }}
-            >
-              {navContent}
-            </Entrance>
-            <Pressable
-              accessible={false}
-              onPress={() => D(false)}
-              style={{ flex: 1 }}
-            />
-          </View>
-        </Modal>
-      )}
+      </WorkspaceDrawer>
       {menu && (
         <Sheet
           title={

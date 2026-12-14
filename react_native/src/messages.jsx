@@ -1,6 +1,6 @@
 import BrandMark, { LiveDot, LoadingMark } from "./BrandMark";
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { View, Text, Image, Pressable, ScrollView, Alert, Linking, Platform, useWindowDimensions } from "react-native";
+import React, { useContext, useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
+import { Animated, View, Text, Image, Pressable, ScrollView, Alert, Linking, Platform, useWindowDimensions } from "react-native";
 import { outputCitations } from "../../bridge/output-citations";
 import MarkdownIt from "markdown-it";
 import { common, createLowlight } from "lowlight";
@@ -8,7 +8,7 @@ import { Label, Button, Card, Field, Row, Sheet, useColors } from "./ui";
 import { plainText, textDirection } from "./textDirection";
 import dart from "highlight.js/lib/languages/dart";
 import dockerfile from "highlight.js/lib/languages/dockerfile";
-import { LiveCursor } from "./motion";
+import { LiveCursor, Motion } from "./motion";
 import { copy } from "./connection";
 import { composerIcon } from "./composerIcons";
 
@@ -184,7 +184,26 @@ function Code({ token, cursor }) {
     </View>
   );
 }
-function inline(tokens, c, fileLinks) {
+// Keep the committed prefix fully legible while the latest delta fades in.
+function IncomingText({ text, style, ink, muted, duration }) {
+  const previous = useRef("");
+  const prefix = useMemo(() => text.startsWith(previous.current) ? previous.current : "", [text]);
+  const fade = useRef(new Animated.Value(0)).current;
+  useLayoutEffect(() => {
+    previous.current = text;
+    fade.setValue(0);
+    const animation = Animated.timing(fade, {
+      toValue: 1, duration, isInteraction: false, useNativeDriver: false,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [text, duration, fade]);
+  return <Text style={style}>{prefix}<Animated.Text testID="incoming-text" style={{
+    color: fade.interpolate({ inputRange: [0, 1], outputRange: [muted, ink] }),
+  }}>{text.slice(prefix.length)}</Animated.Text></Text>;
+}
+
+function inline(tokens, c, fileLinks, fadeDuration) {
   let bold = 0, em = 0, strike = 0, link;
   const rendered = [];
   for (const [i, t] of tokens.entries()) {
@@ -222,18 +241,17 @@ function inline(tokens, c, fileLinks) {
       parts.push(t.content);
     } else {
       const code = t.type === "code_inline";
-      parts.push(
-        <Text key={i} style={{
-          fontWeight: bold ? "bold" : undefined,
-          fontStyle: em ? "italic" : undefined,
-          fontFamily: code ? "monospace" : undefined,
-          ...(code && { writingDirection: "ltr", ...(web && { direction: "ltr", unicodeBidi: "isolate" }) }),
-          backgroundColor: code ? c.panel : undefined,
-          textDecorationLine: strike ? "line-through" : undefined,
-        }}>
-          {t.content}
-        </Text>
-      );
+      const style = {
+        fontWeight: bold ? "bold" : undefined,
+        fontStyle: em ? "italic" : undefined,
+        fontFamily: code ? "monospace" : undefined,
+        ...(code && { writingDirection: "ltr", ...(web && { direction: "ltr", unicodeBidi: "isolate" }) }),
+        backgroundColor: code ? c.panel : undefined,
+        textDecorationLine: strike ? "line-through" : undefined,
+      };
+      parts.push(fadeDuration && i === tokens.length - 1 && t.type === "text" && !link
+        ? <IncomingText key={i} text={t.content} style={style} duration={fadeDuration} ink={c.ink} muted={c.muted} />
+        : <Text key={i} style={style}>{t.content}</Text>);
     }
   }
   return rendered;
@@ -285,6 +303,7 @@ function MarkdownTable({ rows, alignments, cursor, fileLinks }) {
 }
 
 export const Markdown = React.memo(function Markdown({ text, live = false, paused = false, fileLinks, color }) {
+  const motion = useContext(Motion);
   const tokens = useMemo(() => md.parse(text || "", {}), [text]),
     c = useColors();
   const list = [],
@@ -372,12 +391,12 @@ export const Markdown = React.memo(function Markdown({ text, live = false, pause
             key={i}
             selectable={canSelectInline(t.children, fileLinks)}
             variant={heading ? "heading" : undefined}
-            style={{ color, ...textDirection(t.content),
+            style={{ color: color ?? c.ink, ...textDirection(t.content),
               paddingRight: textDirection(t.content).writingDirection === "rtl" ? (list.length + quote) * 10 : 0,
               paddingLeft: textDirection(t.content).writingDirection === "ltr" ? (list.length + quote) * 10 : 0 }}
           >
             {prefix}
-            {inline(t.children || [], c, fileLinks)}
+            {inline(t.children || [], c, fileLinks, i === last && !paused && !motion.reduced ? motion.duration : 0)}
             {i === last && caret}
           </Label>,
         );

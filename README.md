@@ -20,6 +20,12 @@ The current Android and browser clients share a React Native interface and sessi
   folders beside the editor on wider screens.
 - **Chat controls:** streaming responses, model and reasoning-effort selection,
   Send/Stop controls, editable follow-up queues, and completion notifications.
+- **Realtime voice.** In a voice-enabled workspace, select **Voice** and **Start voice call**.
+  Microphone audio and spoken replies stream over WebRTC to the Codex v3 realtime session for the
+  current chat. Speak over a reply to interrupt it. **End voice** closes the microphone and call.
+  Open **Settings → Live voice** and tap **Preview** beside a voice to hear a sample, then tap its name to select it. Your selection is saved on this device for future calls.
+  This requires a signed-in Codex runtime with v3 voice access and a network that can carry WebRTC.
+  Isolated tenants using the text-only model gateway do not advertise voice.
 - **Interactive work:** approvals, suggested answers and typed input when Codex
   asks questions, command activity, code formatting, and file diffs.
 - **Files and images:** uploads, image previews, and Open/Save actions for files

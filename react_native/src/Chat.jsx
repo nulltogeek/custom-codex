@@ -1,4 +1,4 @@
-import { LiveDot, LoadingMark } from "./BrandMark";
+import { LoadingMark } from "./BrandMark";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { FlatList, Platform, useWindowDimensions, View } from "react-native";
 import { Button, Field, Label, Row, Sheet, useColors } from "./ui";
@@ -9,7 +9,8 @@ import NewChat from "./NewChat";
 import { AttachmentPicker, AttachmentProgress, AttachmentStrip, ComposerToolbar } from "./ComposerTools";
 import { ComposerPopover } from "./ComposerPopover";
 import { ExecutionGroup, Message, Request } from "./messages";
-import { transcriptRows } from "./transcript";
+import { WaitingDots, ThinkingSummary } from "./ResponseActivity";
+import { isThinkingSummary, transcriptRows } from "./transcript";
 
 function MessageSeparator() {
   return <View style={{ height: 10 }} />;
@@ -38,6 +39,17 @@ export default function Chat({ s, act, showPreview, request, report }) {
   }
   const lastVersion = useRef(s.composerVersion);
   const rows = useMemo(() => transcriptRows(s.entries), [s.entries]);
+  const working = s.connected && s.active && !s.stopping && !s.uncertain && !s.reading;
+  const responding = working && !s.desktopApprovalPending && !s.pending.length;
+  const latestActivity = useMemo(() => {
+    for (let i = s.entries.length - 1; i >= 0; i--) {
+      const entry = s.entries[i];
+      if (entry.type === "userMessage") continue;
+      const current = s.activeTurn ? entry.turn === s.activeTurn : entry.streaming || entry.commandRunning;
+      if (current) return entry;
+    }
+  }, [s.entries, s.activeTurn]);
+  const waiting = responding && !latestActivity;
   const [openGroups, setOpenGroups] = useState({});
   const { displayedEntries, scrollProps, showLatest, jumpToLatest } = useChatScroll(rows, s.active && !s.reading, s.followLive !== false);
   useEffect(() => {
@@ -138,6 +150,14 @@ export default function Chat({ s, act, showPreview, request, report }) {
         <AttachmentStrip files={s.attachments} preview={showPreview}
           remove={index => chatAct("removeAttachment", { index })}/>
       </View>}
+      {!!s.voiceNotice && <Row style={{paddingHorizontal:12}}>
+        <Label variant="error" style={{flex:1}}>{s.voiceNotice}</Label>
+        <Button quiet onPress={() => act("dismissVoice")}>Dismiss</Button>
+      </Row>}
+      {!!s.voicePhase && <Row style={{ paddingHorizontal:12, justifyContent:"space-between" }}>
+        <Label accessibilityLiveRegion="polite">{s.voicePhase}</Label>
+        <Button quiet onPress={() => act("voiceStop")}>End voice</Button>
+      </Row>}
       {s.uploadProgress && <AttachmentProgress upload={s.uploadProgress} />}
       <Field multiline ref={input} nativeID="chat-composer" enterKeyHint="send"
         {...(Platform.OS === "web" ? {onKeyPress:webKeyPress, rows:1} : {
@@ -154,7 +174,7 @@ export default function Chat({ s, act, showPreview, request, report }) {
           {s.canSteer && <Button quiet disabled={!canSubmit(draft)} onPress={() => chatAct("send", {text:draft, steer:true})}>Steer</Button>}
           {s.canQueue && <Button quiet disabled={!canSubmit(draft)} onPress={() => submit(draft, true)}>Queue</Button>}
         </Row>}
-      <ComposerToolbar accessAnchor={accessAnchor} modelAnchor={modelAnchor} s={s} model={modelDisplay} effort={effortLabel} picking={picking}
+      <ComposerToolbar openVoice={() => M("voice")} voiceActive={!!s.voicePhase} accessAnchor={accessAnchor} modelAnchor={modelAnchor} s={s} model={modelDisplay} effort={effortLabel} picking={picking}
         attach={() => M("attach")} options={() => M("options")} access={() => M("access")}
         submit={() => submit(draft)} sendEnabled={canSubmit(draft) && (!s.desktopDirectFollowups || s.canSend)} stop={() => chatAct("stop")}/>
     </View>
@@ -202,7 +222,9 @@ export default function Chat({ s, act, showPreview, request, report }) {
                   )}
                 </>
               }
-              renderItem={({ item }) => item.type === "executionGroup" ? (
+              renderItem={({ item }) => isThinkingSummary(item) ? (
+                <ThinkingSummary entry={item} live={responding && item.streaming && latestActivity?.id === item.id} />
+              ) : item.type === "executionGroup" ? (
                 <ExecutionGroup entry={item} threadId={s.selected?.id} act={chatAct} preview={showPreview}
                   expanded={!!openGroups[(s.selected?.id || "") + ":" + item.id]}
                   toggle={() => { const key = (s.selected?.id || "") + ":" + item.id;
@@ -228,6 +250,7 @@ export default function Chat({ s, act, showPreview, request, report }) {
               )}
               ListFooterComponent={
                 <View style={{ gap: 7 }}>
+                  {waiting && <WaitingDots />}
                   {s.pending.map((r) => (
                     <Request
                       key={r.requestId}
@@ -257,13 +280,10 @@ export default function Chat({ s, act, showPreview, request, report }) {
                   {s.queue.length > 0 && <QueueTray messages={s.queue} canSteer={s.canSteer}
                     steer={id => chatAct("steerQueued", {id, expectedTurn:s.activeTurn})}
                     update={(id, retry = false) => chatAct("queue", {id, retry})} />}
-                  {s.connected && s.active && !s.stopping && !s.uncertain && (
-                    <View testID="working-status" style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 12, paddingVertical: 5, gap: 8 }}>
-                      {!s.desktopApprovalPending && <LiveDot pulse label="Codex is working" />}
-                      <Label variant="small">
-                        {s.desktopApprovalPending ? "Waiting for approval in Codex Desktop" : "Codex is working…"}
-                      </Label>
-                    </View>
+                  {working && s.desktopApprovalPending && (
+                    <Label variant="small" style={{ paddingHorizontal: 12, paddingVertical: 5 }}>
+                      Waiting for approval in Codex Desktop
+                    </Label>
                   )}
                   {!s.selected?.archived && composer}
                 </View>
@@ -300,6 +320,12 @@ export default function Chat({ s, act, showPreview, request, report }) {
         </Sheet>
       )}
       {(menu === "options" || menu === "access") && <ComposerPopover initial={menu === "access" ? "access" : "effort"} anchor={menu === "access" ? accessAnchor : modelAnchor} modelDisplay={modelDisplay} s={s} models={modelOptions} apply={chatAct} close={() => M("")} />}
+      {menu === "voice" && <Sheet title="Live voice" close={() => M("")} dock>
+        <Label>Talk with Codex in real time. Speak over a reply to interrupt it.</Label>
+        <Button primary onPress={() => {
+          M(""); chatAct("voiceStart", {generation:s.composerGeneration});
+        }}>Start voice call</Button>
+      </Sheet>}
       {menu === "attach" && <AttachmentPicker close={() => M("")} choose={attach}
         maxBytes={s.capabilities.maxStreamingUploadBytes ?? s.capabilities.maxUploadBytes ?? 100 * 1024 * 1024} />}
     </View>

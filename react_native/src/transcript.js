@@ -1,12 +1,17 @@
 // Keep transcript presentation independent of transport-specific item shapes.
 const executionTypes = new Set([
-  "reasoning", "commandExecution", "fileChange", "turnDiff", "mcpToolCall",
+  "commandExecution", "fileChange", "turnDiff", "mcpToolCall",
   "dynamicToolCall", "functionCall", "functionCallOutput", "webSearch", "plan",
 ]);
 export function isExecutionEntry(entry) {
   return executionTypes.has(entry.type) && !(entry.files?.length || entry.questions?.length) &&
     !["failed", "error", "declined", "interrupted"].includes(entry.status) &&
     !(entry.exitCode != null && entry.exitCode !== 0);
+}
+
+export function isThinkingSummary(entry) {
+  return entry.type === "reasoning" && !!entry.text && !entry.files?.length && !entry.questions?.length &&
+    !["failed", "error", "declined", "interrupted"].includes(entry.status);
 }
 
 // One row per turn, anchored at its first execution item. A stable ID means

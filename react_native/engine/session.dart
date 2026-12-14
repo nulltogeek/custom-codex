@@ -11,6 +11,8 @@ import 'package:codexremote_flutter/transport.dart';
 import 'package:mime/mime.dart';
 import 'package:uuid/uuid.dart';
 
+@JS('workspaceVoiceClosed')
+external void voiceClosed(JSString frame);
 @JS('playWorkspaceSound')
 external void playWorkspaceSound(JSString name);
 @JS('notifyWorkspaceCompletion')
@@ -25,6 +27,9 @@ external set uploadStream(JSFunction function);
 final session = ChatController();
 const soundChoices = ['chime', 'bell', 'ripple', 'marimba', 'spark'];
 String responseSound = 'chime';
+String preferredVoice = '';
+List get liveVoices => session.capabilities['realtimeVoices'] as List? ?? const [];
+String get callVoice => liveVoices.contains(preferredVoice) ? preferredVoice : '';
 bool soundEnabled = true;
 bool followLive = true;
 int notificationOpenVersion = 0;
@@ -150,6 +155,7 @@ void emit() {
       'followLive': followLive,
       'soundChoices': soundChoices,
       'responseSound': responseSound,
+      'callVoice': callVoice,
       'soundEnabled': soundEnabled,
       'notificationOpenVersion': notificationOpenVersion,
       'sidebarExpanded': sidebarExpanded,
@@ -204,6 +210,7 @@ void emit() {
       'capabilities': s.capabilities,
       'draft': s.draft,
       'composerVersion': s.composerVersion,
+      'composerGeneration': s.composerGeneration,
       'attachments': [
         for (final a in s.attachments)
           {'id': a['id'], 'name': a['name'], 'mime': a['mimeType'], if (a['thumbnail'] != null) 'thumbnail': a['thumbnail']},
@@ -220,6 +227,7 @@ void emit() {
                 s.active &&
                 !s.timeline.finished.contains(e.turn) &&
                 (s.timeline.active.isEmpty || s.timeline.active == e.turn),
+            if (e.summaryDuration != null) 'summaryDurationMs': e.summaryDuration!.inMilliseconds,
             'command': e.raw['command'],
             if (e.type == 'commandExecution') ...{
               'exitCode': e.raw['exitCode'],
@@ -300,6 +308,12 @@ Future<Object?> execute(String operation, Json p) async {
       theme = p['value'];
       await DeviceStore.put('device', 'appearance', theme);
       emit();
+    case 'callVoice':
+      final value = p['value'];
+      if (value != '' && !liveVoices.contains(value)) throw ArgumentError('Unknown live voice');
+      preferredVoice = value as String;
+      emit();
+      await DeviceStore.put('device', 'callVoice', preferredVoice);
     case 'notificationSound':
       final value = p['value'];
       if (!soundChoices.contains(value)) throw ArgumentError('Unknown notification sound');
@@ -441,6 +455,16 @@ Future<Object?> execute(String operation, Json p) async {
         p['text'],
         (p['removed'] as List).cast<int>().toSet(),
       );
+    case 'voicePrepare':
+      if (p['generation'] != s.composerGeneration) throw StateError('The open chat changed.');
+      return await s.prepareVoiceChat();
+    case 'voiceOffer':
+      return await s.call('bridge/voiceStart', {
+        'threadId': s.threadId, 'callId': p['callId'], 'sdp': p['sdp'],
+        if (callVoice.isNotEmpty) 'voice': callVoice,
+      });
+    case 'voiceHangup':
+      return await s.call('bridge/voiceStop', {'callId': p['callId']});
     case 'send':
       s.updateDraft(p['text']);
       if (s.canQueue && p['steer'] != true && (p['queue'] == true || !s.desktopDirectFollowups)) {
@@ -584,6 +608,7 @@ void main() {
       return error.toString().toJS;
     }
   })().toJS).toJS;
+  session.onVoiceClosed = (frame) => voiceClosed(jsonEncode(frame).toJS);
   session.addListener(emit);
   setMotion('fast');
   for (final section in sidebarSections) {
@@ -618,10 +643,12 @@ Future<void> startSession() async {
       DeviceStore.value('device', 'responseSound'),
       DeviceStore.value('device', 'soundEnabled'),
       DeviceStore.value('device', 'followLive'),
+      DeviceStore.value('device', 'callVoice'),
     ]);
     if (soundChoices.contains(stored.first)) responseSound = stored.first!;
     soundEnabled = stored[1] != 'false';
     followLive = stored[2] != 'false';
+    preferredVoice = stored[3] ?? '';
   } catch (_) {
     // Use the defaults when device storage is unavailable.
   }

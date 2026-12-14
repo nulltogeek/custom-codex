@@ -23,7 +23,7 @@ export function useReducedMotion() {
   return reduced;
 }
 
-export function Entrance({ drawer, children, style, ...props }) {
+export function Entrance({ children, style, ...props }) {
   const { duration, reduced } = useContext(Motion);
   const position = useRef(new Animated.Value(reduced ? 1 : 0)).current;
   useEffect(() => {
@@ -44,18 +44,7 @@ export function Entrance({ drawer, children, style, ...props }) {
       {...props}
       style={[
         style,
-        drawer
-          ? {
-              transform: [
-                {
-                  translateX: position.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [-300, 0],
-                  }),
-                },
-              ],
-            }
-          : { opacity: position },
+        { opacity: position },
       ]}
     >
       {children}
