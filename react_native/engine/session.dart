@@ -337,9 +337,8 @@ Future<Object?> execute(String operation, Json p) async {
     case 'sidebarLayout':
       final key = p['key'] as String;
       final value = p['value'];
-      if (sidebarOwner.isEmpty || !sidebarKeys.contains(key) ||
-          (key.endsWith('Width') ? value is! int || value < 100 || value > 560
-              : value is! List || !value.every((id) => id is String))) {
+      if (sidebarOwner.isEmpty || !sidebarSections.contains(key) ||
+          value is! List || !value.every((id) => id is String)) {
         throw ArgumentError('Invalid sidebar preference');
       }
       final owner = sidebarOwner;

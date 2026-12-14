@@ -6,40 +6,6 @@ import { Button, Label, Sheet, useColors } from "./ui";
 const web = Platform.OS === "web";
 const clamp = (n, low, high) => Math.min(high, Math.max(low, n));
 
-export function SidebarSizer({ width, min, max, preview, save }) {
-  const c = useColors(), start = useRef(null);
-  function value(x) {
-    return clamp(Math.round(start.current.width + x - start.current.x), min, max);
-  }
-  function step(delta) { save(clamp(width + delta, min, max)); }
-  return (
-    <View accessible accessibilityRole="adjustable" accessibilityLabel="Resize sidebar"
-      accessibilityValue={{ min, max, now: width }}
-      accessibilityActions={[{name:"increment"}, {name:"decrement"}]}
-      onAccessibilityAction={e => step(e.nativeEvent.actionName === "increment" ? 16 : -16)}
-      {...(web && { role:"slider", tabIndex:0, "aria-orientation":"horizontal",
-        "aria-valuemin":min, "aria-valuemax":max, "aria-valuenow":width,
-        onKeyDown:e => {
-          if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-            e.preventDefault(); step(e.key === "ArrowRight" ? 16 : -16);
-          }
-        } })}
-      onStartShouldSetResponder={() => true}
-      onResponderGrant={e => { start.current = { x:e.nativeEvent.pageX, width }; }}
-      onResponderMove={e => { if (start.current) preview(value(e.nativeEvent.pageX)); }}
-      onResponderRelease={e => {
-        if (start.current) save(value(e.nativeEvent.pageX));
-        start.current = null;
-      }}
-      onResponderTerminationRequest={() => false}
-      onResponderTerminate={() => { start.current = null; preview(null); }}
-      style={{ position:"absolute", right:0, top:0, bottom:0, width:18, alignItems:"center",
-        justifyContent:"center", ...(web && {cursor:"col-resize", touchAction:"none", userSelect:"none"}) }}>
-      <View pointerEvents="none" style={{ width:3, height:34, borderRadius:2, backgroundColor:c.muted, opacity:0.55 }} />
-    </View>
-  );
-}
-
 export function orderedItems(items, order) {
   if (!order?.length) return items;
   const byId = new Map(items.map(item => [item.id, item]));

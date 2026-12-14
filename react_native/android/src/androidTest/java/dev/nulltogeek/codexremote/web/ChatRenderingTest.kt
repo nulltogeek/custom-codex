@@ -302,7 +302,7 @@ class ChatRenderingTest {
             awaitDescription("Open navigation")
             onView(withContentDescription("Open navigation")).perform(click())
             awaitDescription("Second project")
-            SystemClock.sleep(300)  // Allow the drawer entrance to finish before sampling the handle.
+            SystemClock.sleep(300)  // Allow the drawer entrance to finish before sampling its edge.
             fun center(label: String): IntArray {
                 val point = IntArray(2)
                 onView(withContentDescription(label)).check { view, _ ->
@@ -333,15 +333,21 @@ class ChatRenderingTest {
                     SystemClock.sleep(50)
                 }
             }
-            val edge = center("Resize sidebar")
-            drag(intArrayOf(edge[0]-45, edge[1]), -(edge[0]*0.7).toInt(), 0, 45)
+            val drawer = onView(withTagValue(org.hamcrest.Matchers.equalTo<Any>("mobile-sidebar")))
+            val edge = IntArray(2)
+            drawer.check { view, _ ->
+                view.getLocationOnScreen(edge)
+                edge[0] += view.width - 4
+                edge[1] += view.height / 2
+            }
+            onView(withContentDescription("Resize sidebar")).check(doesNotExist())
+            drag(edge, -(edge[0]*0.7).toInt(), 0, 45)
             SystemClock.sleep(300)
             awaitDescription("Open navigation")
             drag(intArrayOf(16, edge[1]), (edge[0]*0.8).toInt(), 0, 45)
-            awaitDescription("Resize sidebar")
+            awaitDescription("Second project")
             SystemClock.sleep(300)
-            drag(edge, -55, 0, 80)
-            assertTrue("Dragging left should narrow the drawer", center("Resize sidebar")[0] < edge[0]-35)
+            drawer.check { view, _ -> assertEquals(edge[0] + 4, view.width) }
             val first = center("First project")
             val second = center("Second project")
             drag(first, 0, second[1]-first[1], 600)
@@ -413,8 +419,12 @@ class ChatRenderingTest {
                 waitForView(withContentDescription("Open navigation"))
                 onView(withContentDescription("Open navigation")).perform(click())
                 waitForView(withContentDescription("Artifacts"))
+                val drawer = onView(withTagValue(org.hamcrest.Matchers.equalTo<Any>("mobile-sidebar")))
+                var portraitWidth = 0
+                drawer.check { view, _ -> portraitWidth = view.width }
                 rotate(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, Configuration.ORIENTATION_LANDSCAPE)
                 waitForView(withContentDescription("Artifacts"))
+                drawer.check { view, _ -> assertEquals("Rotation changed the sidebar width", portraitWidth, view.width) }
                 onView(withContentDescription("Close navigation")).perform(click())
                 waitForView(withContentDescription("Open navigation"))
                 rotate(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)

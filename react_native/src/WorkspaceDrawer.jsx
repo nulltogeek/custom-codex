@@ -55,19 +55,11 @@ export default function WorkspaceDrawer({wide, enabled, open, desktopOpen, setOp
     };
   }, [mobileOpen, setOpen]);
 
-  const resizingTouch = useRef(false);
   const handlers = useRef({});
   handlers.current = {
-    start(e) {
-      const x = e.nativeEvent.pageX;
-      // Remember the starting handle: its boundary moves during a resize.
-      resizingTouch.current = mobileOpen && x >= width - 18 && x <= width;
-      return false;
-    },
     capture(g) {
       if (wide || !enabled || g.numberActiveTouches !== 1 || Math.abs(g.dx) < 8 || Math.abs(g.dx) <= Math.abs(g.dy) * 1.4) return false;
       const startX = g.moveX - g.dx;
-      if (resizingTouch.current) return false;
       capturedDx.current = g.dx;
       return mobileOpen ? g.dx < 0 : startX <= 36 && g.dx > 0;
     },
@@ -89,7 +81,6 @@ export default function WorkspaceDrawer({wide, enabled, open, desktopOpen, setOp
     },
   };
   const pan = useMemo(() => PanResponder.create({
-    onStartShouldSetPanResponderCapture:e => handlers.current.start(e),
     onMoveShouldSetPanResponderCapture:(_,g) => handlers.current.capture(g),
     onPanResponderGrant:() => handlers.current.grant(),
     onPanResponderMove:(_,g) => handlers.current.move(g),

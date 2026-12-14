@@ -2,6 +2,7 @@ import BrandMark, { LoadingMark } from "./BrandMark";
 import React, { useEffect, useRef, useState } from "react";
 import {
   BackHandler,
+  Dimensions,
   Image,
   KeyboardAvoidingView,
   Platform,
@@ -33,7 +34,6 @@ import BrowserUpdate from "./BrowserUpdate";
 import Sidebar from "./Sidebar";
 import WorkspaceDrawer from "./WorkspaceDrawer";
 import SidebarChatStatus, { chatStatusLabel } from "./SidebarChatStatus";
-import { SidebarSizer } from "./SidebarGestures";
 import Chat from "./Chat";
 import { accessChoices, Choice } from "./ComposerPopover";
 import Files from "./Files";
@@ -170,13 +170,13 @@ function Workspace({ s, request, act, report }) {
   const c = useColors(),
     { width: windowWidth } = useWindowDimensions(),
     wide = Platform.OS === "web" && windowWidth >= 850 && !window.matchMedia("(pointer: coarse)").matches;
-  const widthKey = wide ? "desktopWidth" : "drawerWidth";
-  const maxWidth = Math.max(100, Math.min(wide ? 560 : 520, windowWidth - (wide ? 400 : 32)));
-  const minWidth = Math.min(180, maxWidth);
-  const [resizing, setResizing] = useState(null);
-  const preferred = resizing?.key === widthKey ? resizing.width : s.sidebarLayout?.[widthKey];
-  const sidebarWidth = Math.round(Math.min(maxWidth, Math.max(minWidth,
-    preferred ?? (wide ? 224 : Math.min(windowWidth * 0.86, 340)))));
+  // Use the same drawer width in either orientation, including on phones with a keyboard open.
+  const screen = Dimensions.get("screen");
+  const available = wide ? windowWidth : Math.min(windowWidth, screen.width, screen.height);
+  const maxWidth = Math.max(100, Math.min(wide ? 560 : 520, available - (wide ? 400 : 32)));
+  const savedWidth = s.sidebarLayout?.[wide ? "desktopWidth" : "drawerWidth"];
+  const defaultWidth = wide ? 224 : Math.min(available * 0.86, 340);
+  const sidebarWidth = Math.round(Math.min(maxWidth, Math.max(180, savedWidth ?? defaultWidth)));
   const [page, G] = useState(s.selected ? "Conversation" : "Chats"),
     [menu, M] = useState(null),
     [drawer, D] = useState(false);
@@ -372,7 +372,6 @@ function Workspace({ s, request, act, report }) {
     }
   }
   const navContent = (
-    <>
     <Sidebar
       width={sidebarWidth}
       s={s}
@@ -386,14 +385,6 @@ function Workspace({ s, request, act, report }) {
       search={() => nav("Search")}
       close={() => (wide ? side(false) : D(false))}
     />
-    <SidebarSizer width={sidebarWidth} min={minWidth} max={maxWidth}
-      preview={width => setResizing(width == null ? null : {key:widthKey,width})}
-      save={async width => {
-        setResizing({key:widthKey,width});
-        await act("sidebarLayout", {key:widthKey,value:width});
-        setResizing(current => current?.key === widthKey && current.width === width ? null : current);
-      }} />
-    </>
   );
   const selectedProject = s.projects.find((p) => p.id === s.projectId);
   const title =

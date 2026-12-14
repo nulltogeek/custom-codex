@@ -1,0 +1,1 @@
+The sidebar keeps its width when you swipe or rotate your device. Existing saved widths are honored.
