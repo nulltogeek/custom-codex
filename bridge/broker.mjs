@@ -218,7 +218,12 @@ export class Broker {
   receive(message) {
     this.lastActivityAt = Date.now();
     if (message?.method?.startsWith('thread/realtime/') && message.id === undefined && this.voice) {
-      this.voice.notification(message.method, message.params); return;
+      if (this.voice.sessions.has(message.params?.threadId)) {
+        this.voice.notification(message.method, message.params);
+      } else {
+        this.desktop(message);
+      }
+      return;
     }
     if (message?.method === 'turn/started') this.activeTurns.add(message.params?.threadId);
     if (message?.method === 'turn/completed') this.activeTurns.delete(message.params?.threadId);

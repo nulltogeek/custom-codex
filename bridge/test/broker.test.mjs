@@ -372,3 +372,14 @@ test('realtime SDP is scoped to one socket and disconnect stops its call', async
   assert.equal(calls.at(-1).method,'thread/realtime/stop');
   assert.equal(h.broker.snapshot().voiceCalls,0);
 });
+
+test('realtime signaling from a Desktop-owned call stays on Desktop', () => {
+  const h = harness({ realtimeCall: async () => ({}) });
+  h.initialize();
+  const previousSequence = h.broker.sequence;
+  const event = { method: 'thread/realtime/sdp', params: { threadId: 'desktop-chat', sdp: 'answer' } };
+  h.broker.receive(event);
+  assert.deepEqual(h.desktop.at(-1), event);
+  assert.equal(h.broker.sequence, previousSequence);
+  assert.ok(h.phone.every(frame => frame.message?.method !== event.method));
+});
