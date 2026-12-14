@@ -33,6 +33,10 @@ try {
   }
   if (!host?.ready) console.log('Desktop handshake diagnostics:', JSON.stringify(host?.initialization ?? { listenerUnavailable: true }));
   assert.equal(host?.ready, true, 'Actual desktop must initialize through our launcher override');
+  if (process.env.CODEX_DESKTOP_VOICE === '1') {
+    assert.equal(host.capabilities.realtimeVoice, true, 'Desktop must expose a ready realtime runtime');
+    assert.ok(host.capabilities.realtimeVoices.length > 0, 'Desktop must report v3 voices');
+  }
   const isDescendant = pid => {
     for (let i = 0; i < 20; i++) {
       if (pid === desktop.pid) return true;

@@ -32,6 +32,11 @@ Run `./scripts/build-local.sh` (or `--react-native`) to build the shared UI in `
 
 The build runs the bridge suite, session tests and Android lint. It stages the signed APK in `artifacts/custom-codex-react-native.apk` and the site in `react_native/build/web/`. Use `./scripts/deploy-react-native.sh --preview` and then `--apply` to publish both. The helper verifies the upload, preserves old APK links, atomically switches the static release symlink, and checks the public site, feed, health endpoint and APK bytes. The previous release directory is retained for rollback. The bridge keeps serving existing sessions during the switch.
 
+To enable live voice in the Desktop CLI bridge, set `CODEX_DESKTOP_VOICE=1`
+before launching Desktop with `./scripts/launch-desktop.sh`. The bridge
+advertises voice when the shared app-server reports v3 voices. Calls also
+require a realtime-capable provider and working WebRTC media connectivity.
+
 ## Deploy the backend there
 
 ```bash
