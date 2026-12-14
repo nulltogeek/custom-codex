@@ -1,6 +1,8 @@
 package dev.nulltogeek.codexremote.web
 
 import android.content.ClipData
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.content.ClipboardManager
 import android.graphics.Color
 import android.view.KeyEvent
@@ -15,6 +17,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.action.ViewActions.click
+import androidx.test.espresso.assertion.ViewAssertions.doesNotExist
 import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.matcher.ViewMatchers.*
 import androidx.test.core.app.ActivityScenario
@@ -368,6 +371,59 @@ class ChatRenderingTest {
             awaitDescription("Completed report, unread reply")
             onView(withContentDescription("Completed report, unread reply")).perform(click())
             awaitValue("window.lastSidebarAction", "open/inbox-only")
+        }
+    }
+
+    @Test fun sidebarKeepsItsLayoutAcrossRotation() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)!!
+        ActivityScenario.launch<ReactWorkspaceActivity>(launch).use { scenario ->
+            val fixture = """(() => {
+                if (typeof workspaceSnapshot === "undefined" || !workspaceSnapshot || workspaceSnapshot.starting || !nativePort) return false;
+                receiveWorkspaceState(JSON.stringify({...workspaceSnapshot, signedIn:true, connected:true,
+                    accountId:"fixture", username:"Fixture", selected:null}));
+                return true;
+            })()"""
+            val deadline = SystemClock.elapsedRealtime() + 20000
+            while (true) {
+                val latch = CountDownLatch(1)
+                var ready = false
+                scenario.onActivity { it.web.evaluateJavascript(fixture) { result ->
+                    ready = result == "true"
+                    latch.countDown()
+                } }
+                assertTrue(latch.await(3, TimeUnit.SECONDS))
+                if (ready) break
+                assertTrue("The workspace should initialize", SystemClock.elapsedRealtime() < deadline)
+                SystemClock.sleep(60)
+            }
+            fun rotate(requested: Int, expected: Int) {
+                scenario.onActivity { it.requestedOrientation = requested }
+                val deadline = SystemClock.elapsedRealtime() + 5000
+                var rotated = false
+                while (!rotated && SystemClock.elapsedRealtime() < deadline) {
+                    scenario.onActivity { rotated = it.resources.configuration.orientation == expected }
+                    if (!rotated) SystemClock.sleep(50)
+                }
+                assertTrue("The workspace should rotate", rotated)
+            }
+            var originalOrientation = 0
+            scenario.onActivity { originalOrientation = it.requestedOrientation }
+            try {
+                waitForView(withContentDescription("Open navigation"))
+                onView(withContentDescription("Open navigation")).perform(click())
+                waitForView(withContentDescription("Artifacts"))
+                rotate(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, Configuration.ORIENTATION_LANDSCAPE)
+                waitForView(withContentDescription("Artifacts"))
+                onView(withContentDescription("Close navigation")).perform(click())
+                waitForView(withContentDescription("Open navigation"))
+                rotate(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
+                onView(withContentDescription("Artifacts")).check(doesNotExist())
+                onView(withContentDescription("Open navigation")).perform(click())
+                waitForView(withContentDescription("Artifacts"))
+            } finally {
+                scenario.onActivity { it.requestedOrientation = originalOrientation }
+            }
         }
     }
 

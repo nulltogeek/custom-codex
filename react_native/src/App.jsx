@@ -169,7 +169,7 @@ function Login({ s, act }) {
 function Workspace({ s, request, act, report }) {
   const c = useColors(),
     { width: windowWidth } = useWindowDimensions(),
-    wide = windowWidth >= 850;
+    wide = Platform.OS === "web" && windowWidth >= 850 && !window.matchMedia("(pointer: coarse)").matches;
   const widthKey = wide ? "desktopWidth" : "drawerWidth";
   const maxWidth = Math.max(100, Math.min(wide ? 560 : 520, windowWidth - (wide ? 400 : 32)));
   const minWidth = Math.min(180, maxWidth);
@@ -374,7 +374,6 @@ function Workspace({ s, request, act, report }) {
   const navContent = (
     <>
     <Sidebar
-      compact={!wide}
       width={sidebarWidth}
       s={s}
       page={page}

@@ -1,0 +1,1 @@
+Keep the same sidebar when rotating a phone or tablet. The swipe drawer stays open or closed as you left it, with Chats, Projects, Code and Artifacts in the same places.

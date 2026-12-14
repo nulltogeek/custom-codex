@@ -20,7 +20,7 @@ function IconButton({name, label, onPress, unread = false}) {
   </Pressable>;
 }
 
-function NavRow({ icon, glyph, label, active, onPress, accessibilityLabel, disabled }) {
+function NavRow({ glyph, label, active, onPress, accessibilityLabel, disabled }) {
   const c = useColors();
   return (
     <Pressable
@@ -40,18 +40,6 @@ function NavRow({ icon, glyph, label, active, onPress, accessibilityLabel, disab
       })}
     >
       {glyph && <Glyph name={glyph}/>}
-      {!!icon && (
-        <Label
-          style={{
-            width: 21,
-            fontSize: 20,
-            textAlign: "center",
-            color: c.muted,
-          }}
-        >
-          {icon}
-        </Label>
-      )}
       <Label
         numberOfLines={1}
         style={{ flex: 1, fontWeight: active ? "600" : "400" }}
@@ -62,7 +50,7 @@ function NavRow({ icon, glyph, label, active, onPress, accessibilityLabel, disab
   );
 }
 
-function SidebarSection({ title, compact, accessibilityLabel = title, expanded, onToggle, children }) {
+function SidebarSection({ title, accessibilityLabel = title, expanded, onToggle, children }) {
   const c = useColors();
   return (
     <View>
@@ -81,7 +69,7 @@ function SidebarSection({ title, compact, accessibilityLabel = title, expanded, 
           backgroundColor: pressed || hovered ? c.surface : "transparent",
         })}
       >
-        <Label variant={compact ? "small" : undefined} style={{ flex: 1, fontWeight:"600" }}>{title}</Label>
+        <Label variant="small" style={{ flex: 1, fontWeight:"600" }}>{title}</Label>
         <View
           style={{
             width: 8, height: 8, marginHorizontal: 4,
@@ -95,7 +83,7 @@ function SidebarSection({ title, compact, accessibilityLabel = title, expanded, 
   );
 }
 
-export default function Sidebar({ compact, width, s, page, nav, search, update, open, close, toggleSection, saveOrder, createProject }) {
+export default function Sidebar({ width, s, page, nav, search, update, open, close, toggleSection, saveOrder, createProject }) {
   const c = useColors();
   const [dragging, lockScroll] = useState(false);
   return (
@@ -113,76 +101,51 @@ export default function Sidebar({ compact, width, s, page, nav, search, update, 
             Codex
           </Label>
         </Row>
-        {compact && <IconButton name="inbox" unread={s.inboxUnread > 0} label={s.inboxUnread ? `Inbox (${s.inboxUnread})` : "Inbox"} onPress={() => nav("Inbox")}/>}
+        <IconButton name="inbox" unread={s.inboxUnread > 0} label={s.inboxUnread ? `Inbox (${s.inboxUnread})` : "Inbox"} onPress={() => nav("Inbox")}/>
         <Button quiet label="Close navigation" onPress={close}>
           ×
         </Button>
       </Row>
-      {!compact && <>
-      <NavRow icon="⌕" label="Search chats" onPress={search} />
-      <NavRow icon="＋" label="New chat" onPress={() => nav("New chat")} />
-      {!s.desktopDirectFollowups && (
-        <NavRow icon="＋" label="New project" disabled={!s.connected} onPress={createProject} />
-      )}
-      <NavRow
-        icon="⚙"
-        label="Settings"
-        active={page === "Settings"}
-        onPress={() => nav("Settings")}
-      />
-      <NavRow icon="✉" label={s.inboxUnread ? `Inbox (${s.inboxUnread})` : "Inbox"}
-        active={page === "Inbox"} onPress={() => nav("Inbox")} />
-      </>}
       <ScrollView scrollEnabled={!dragging}
         keyboardShouldPersistTaps="handled"
         style={{ flex: 1, marginTop: 6 }}
         contentContainerStyle={{ paddingVertical: 10 }}
       >
-        {compact && <View style={{gap:3, paddingBottom:12, marginBottom:5, borderBottomWidth:1, borderColor:c.border}}>
+        <View style={{gap:3, paddingBottom:12, marginBottom:5, borderBottomWidth:1, borderColor:c.border}}>
           <NavRow glyph="chat" label="Chats" accessibilityLabel="All chats" active={page === "Chats" && !s.projectId} onPress={() => nav("Chats")} />
           <NavRow glyph="project" label="Projects" accessibilityLabel="All projects" active={page === "Projects"} onPress={() => nav("Projects")} />
           {!!s.capabilities.projectFiles && <NavRow glyph="code" label="Code" active={page === "Code"} onPress={() => nav("Code")} />}
           <NavRow glyph="artifacts" label="Artifacts" active={page === "Artifacts"} onPress={() => nav("Artifacts")} />
-        </View>}
-        <SidebarSection compact={compact}
+        </View>
+        <SidebarSection
           title="Projects"
           expanded={s.sidebarExpanded?.projects !== false}
           onToggle={() => toggleSection("projects")}
         >
-          <SortableRows leading={compact && <Glyph name="project" size={14}/>} showActivity items={orderedItems(s.projects, s.sidebarLayout?.projects)}
+          <SortableRows leading={<Glyph name="project" size={14}/>} showActivity items={orderedItems(s.projects, s.sidebarLayout?.projects)}
             selected={page === "Chats" ? s.projectId : null} title={p => p.name}
             activate={p => nav("Chats", p.id)} save={ids => saveOrder("projects", ids)} lockScroll={lockScroll} />
-          {!compact && <NavRow
-            label="All projects"
-            active={page === "Projects"}
-            onPress={() => nav("Projects")}
-          />}
         </SidebarSection>
         <View style={{ height: 10 }} />
-        <SidebarSection compact={compact}
-          title={compact ? "Recents" : "Recent chats"}
+        <SidebarSection
+          title="Recents"
           accessibilityLabel="Recent chats"
           expanded={s.sidebarExpanded?.recent !== false}
           onToggle={() => toggleSection("recent")}
         >
-          <SortableRows leading={compact && <Glyph name="chat" size={14}/>} showActivity items={orderedItems(s.recent, s.sidebarLayout?.recent)}
+          <SortableRows leading={<Glyph name="chat" size={14}/>} showActivity items={orderedItems(s.recent, s.sidebarLayout?.recent)}
             selected={page === "Conversation" ? s.selected?.id : null} title={chat => chat.title}
             activate={open} save={ids => saveOrder("recent", ids)} lockScroll={lockScroll} />
         </SidebarSection>
         <View style={{ height: 10 }} />
-        {compact && !s.desktopDirectFollowups && <NavRow label="New project" disabled={!s.connected} onPress={createProject} />}
-        {!compact && <NavRow
-          label="All chats"
-          active={page === "Chats" && !s.projectId}
-          onPress={() => nav("Chats")}
-        />}
+        {!s.desktopDirectFollowups && <NavRow label="New project" disabled={!s.connected} onPress={createProject} />}
         <NavRow
           label="Archived"
           active={page === "Archived"}
           onPress={() => nav("Archived")}
         />
       </ScrollView>
-      {compact ? <Row style={{paddingVertical:8, flexWrap:"nowrap", gap:2, borderTopWidth:1, borderColor:c.border}}>
+      <Row style={{paddingVertical:8, flexWrap:"nowrap", gap:2, borderTopWidth:1, borderColor:c.border}}>
         <Pressable accessibilityRole="button" accessibilityLabel="Settings" onPress={() => nav("Settings")}
           style={{width:38,height:38,borderRadius:19,alignItems:"center",justifyContent:"center",backgroundColor:c.accent}}>
           <Label style={{color:c.onAccent,fontWeight:"700"}}>{Array.from(s.username || "?")[0].toUpperCase()}</Label>
@@ -195,41 +158,7 @@ export default function Sidebar({ compact, width, s, page, nav, search, update, 
             alignItems:"center",justifyContent:"center",backgroundColor:c.ink,opacity:pressed ? 0.8 : 1})}>
           <Label style={{color:c.bg,fontWeight:"600"}}>{width < 245 ? "＋" : "＋ New chat"}</Label>
         </Pressable>
-      </Row> : <View
-        style={{ paddingVertical: 7 }}
-      >
-        <NavRow icon="↓" label="App updates" onPress={update} />
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={"Account settings for " + s.username}
-          onPress={() => nav("Settings")}
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 10,
-            padding: 8,
-          }}
-        >
-          <View
-            style={{
-              width: 34,
-              height: 34,
-              borderRadius: 17,
-              alignItems: "center",
-              justifyContent: "center",
-              backgroundColor: c.accent,
-            }}
-          >
-            <Label style={{ color: c.onAccent, fontWeight: "700" }}>
-              {Array.from(s.username || "?")[0].toUpperCase()}
-            </Label>
-          </View>
-          <View style={{ flex: 1 }}>
-            <Label numberOfLines={1}>{s.username}</Label>
-          </View>
-          <Label variant="muted">›</Label>
-        </Pressable>
-      </View>}
+      </Row>
     </View>
   );
 }

@@ -9,7 +9,7 @@ const assert = require("node:assert/strict");
     headless: true,
     args: ["--no-sandbox", "--disable-dev-shm-usage", ...(voiceTest ? ["--use-fake-device-for-media-stream"] : [])],
   });
-  const page = await browser.newPage({ viewport: { width: 420, height: 880 } }),
+  const page = await browser.newPage({ viewport: { width: 420, height: 880 }, hasTouch: !!process.env.WORKSPACE_TEST_DRAWER }),
     errors = [];
   page.on("pageerror", (e) => {
     errors.push(e.message);
@@ -320,6 +320,18 @@ const assert = require("node:assert/strict");
     if (process.env.WORKSPACE_TEST_DRAWER) {
       const cdp = await page.context().newCDPSession(page);
       const touch = (type,x,y) => cdp.send("Input.dispatchTouchEvent",{type,touchPoints:x == null ? [] : [{x,y}]});
+      // Cross the desktop width breakpoint with the touch drawer already open.
+      const drawer = page.getByTestId("mobile-sidebar");
+      await page.setViewportSize({width:1000, height:420});
+      await drawer.getByRole("button", {name:"Artifacts", exact:true}).waitFor();
+      await drawer.getByRole("button", {name:"New chat", exact:true}).waitFor();
+      await button("Close navigation").click();
+      await drawer.waitFor({state:"detached"});
+      await page.setViewportSize({width:420, height:1000});
+      await page.setViewportSize({width:1000, height:420});
+      assert.equal(await drawer.count(), 0);
+      await button("Open navigation").click();
+      await page.setViewportSize({width:420, height:880});
       await button("Artifacts").click();
       await button("Open navigation").click();
       await button("Code").click();
@@ -439,6 +451,8 @@ const assert = require("node:assert/strict");
     await page.setViewportSize({width: 1200, height: 880});
     assert.equal(await recent.getAttribute("aria-expanded"), "false");
     await projectRow.waitFor();
+    await button("Artifacts").waitFor();
+    await button("Code").waitFor();
     const resizeHandle = page.getByLabel("Resize sidebar", {exact:true});
     const edge = await resizeHandle.boundingBox();
     const edgeX = edge.x + edge.width / 2, edgeY = edge.y + edge.height / 2;
