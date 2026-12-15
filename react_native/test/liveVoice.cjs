@@ -39,7 +39,7 @@ async function run(page, button) {
   await button("Preview Maple").click();
   await button("Maple").click();
   await page.waitForFunction(() => !voicePreview);
-  await page.context().grantPermissions(["microphone"], {origin:"https://workspace.test"});
+  await page.context().grantPermissions(["microphone"], {origin:new URL(page.url()).origin});
   await button("Speaking voice, Maple").waitFor();
   await page.reload();
   await page.waitForFunction(() => workspaceSnapshot?.connected && workspaceSnapshot.callVoice === "maple");

@@ -9,7 +9,7 @@ import time
 import uuid
 
 MAX_FILE = 256 * 1024
-MAX_DOWNLOAD = 100 * 1024 * 1024
+MAX_DOWNLOAD = 10 * 1024 ** 3
 DOWNLOAD_CHUNK = 2 * 1024 * 1024
 DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
@@ -86,6 +86,8 @@ def operation(request):
                             kind = 'directory' if stat.S_ISDIR(info.st_mode) else 'file' if stat.S_ISREG(info.st_mode) else 'link' if stat.S_ISLNK(info.st_mode) else 'other'
                             rows.append({'name': entry.name, 'path': '/'.join(values + [entry.name]), 'kind': kind, 'size': info.st_size})
                     rows.sort(key=lambda row: (row['kind'] != 'directory', row['name'].casefold(), row['name']))
+                    if request.get('metadataOnly'):
+                        return {'version': version, 'size': info.st_size}
                     offset = request.get('offset', 0)
                     if type(offset) is not int or offset < 0 or offset > 10000:
                         raise Failure(400, 'Invalid folder offset.')
@@ -138,10 +140,12 @@ def operation(request):
                     if not stat.S_ISREG(info.st_mode):
                         raise Failure(415, 'Only regular files can be downloaded.')
                     if info.st_size > MAX_DOWNLOAD:
-                        raise Failure(413, 'Chat downloads support files up to 100 MB.')
+                        raise Failure(413, 'Chat downloads support files up to 10 GB.')
                     def file_version(st):
                         return f'{st.st_dev}:{st.st_ino}:{st.st_size}:{st.st_ctime_ns}:{st.st_mtime_ns}'
                     version = file_version(info)
+                    if request.get('metadataOnly'):
+                        return {'version': version, 'size': info.st_size}
                     offset = request.get('offset', 0)
                     if offset > info.st_size or request.get('version', version) != version:
                         raise Failure(409, 'This file changed during download. Try again.')

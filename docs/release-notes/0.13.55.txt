@@ -1,0 +1,1 @@
+Download chat files up to 10 GB each on Android and the web. Files stream directly to the browser download manager or the Android save destination.

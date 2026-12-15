@@ -58,7 +58,7 @@ public class WorkspaceActivity extends Activity {
         web = new WebView(this);
         files = new WorkspaceFiles(this, web, state);
         web.getSettings().setUserAgentString(web.getSettings().getUserAgentString()
-                + " CustomCodexWeb/" + updater.getVersion() + " CustomCodexCamera/1 CustomCodexFiles/1");
+                + " CustomCodexWeb/" + updater.getVersion() + " CustomCodexCamera/1 CustomCodexFiles/1 CustomCodexDownload/1");
         web.setBackgroundColor(0xff101416);
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setDomStorageEnabled(true);

@@ -11,6 +11,11 @@ import 'package:codexremote_flutter/transport.dart';
 import 'package:mime/mime.dart';
 import 'package:uuid/uuid.dart';
 
+@JS('supportsCodexDownload')
+external JSBoolean get supportsCodexDownload;
+@JS('customCodexDownload')
+external JSPromise<JSAny?> downloadChatFile(JSString name, JSString mime, JSString url, JSNumber size);
+
 @JS('workspaceVoiceClosed')
 external void voiceClosed(JSString frame);
 @JS('playWorkspaceSound')
@@ -505,6 +510,7 @@ Future<Object?> execute(String operation, Json p) async {
       String? mime;
       if (p.containsKey('item')) {
         final e = entry();
+        final Artifact file;
         if (p.containsKey('outputPath')) {
           final path = p['outputPath'] as String;
           if (e.type != 'agentMessage' || operation != 'download' ||
@@ -512,13 +518,28 @@ Future<Object?> execute(String operation, Json p) async {
               RegExp(r'^[a-zA-Z][a-zA-Z0-9+.-]*:').hasMatch(path)) {
             throw StateError('Invalid output file.');
           }
-          name = path.split('/').last;
-          bytes = await s.artifact(e, Artifact(name, path, false));
+          file = Artifact(path.split('/').last, path, false);
         } else {
-          final f = e.files[p['index'] as int];
-          name = f.filename;
-          bytes = await s.artifact(e, f);
+          file = e.files[p['index'] as int];
         }
+        name = p.containsKey('outputPath') ? file.name : file.filename;
+        if (e.type != 'userMessage' && !file.source.startsWith('data:') && !file.source.startsWith('https://')) {
+          final info = await s.artifactDownload(e, file);
+          if (info != null) {
+            final size = info['size'] as int;
+            final type = lookupMimeType(name) ?? 'application/octet-stream';
+            if (operation == 'download' && supportsCodexDownload.toDart) {
+              await downloadChatFile(name.toJS, type.toJS, (info['url'] as String).toJS, size.toJS).toDart;
+              return null;
+            }
+            if (size > 100 * 1024 * 1024) {
+              if (operation == 'download') throw StateError('Update the Android app to download files over 100 MB.');
+              if (operation == 'external') throw StateError('Save this file to open it on your device.');
+              return {'mime': type, 'downloadOnly': true};
+            }
+          }
+        }
+        bytes = await s.artifact(e, file);
       } else {
         final a = attachment();
         name = a['name'];

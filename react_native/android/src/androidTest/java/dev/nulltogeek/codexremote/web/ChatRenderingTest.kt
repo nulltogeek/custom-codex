@@ -198,6 +198,12 @@ class ChatRenderingTest {
                 window.codexDispatch = async (op, args) => {
                     if (op !== "download") return original(op, args);
                     if (args.item !== "reply" || args._thread !== "fixture") throw Error("Wrong chat file");
+                    if (args.outputPath === "/tmp/large.bin") {
+                      await window.customCodexDownload("large.bin", "application/octet-stream",
+                        "/v1/chat-file?threadId=fixture&turnId=t&itemId=reply&file=" + "0".repeat(64), 10 * 1024 ** 3);
+                      window.largeSaveClosed = true;
+                      return;
+                    }
                     const pdf = args.outputPath === "/tmp/report.pdf";
                     if (!pdf && args.outputPath !== "/tmp/backup.custom") throw Error("Wrong output path");
                     const bytes = pdf ? Uint8Array.from([37,80,68,70,45]) : new Uint8Array(100 * 1024 * 1024);
@@ -208,7 +214,7 @@ class ChatRenderingTest {
                 };
                 receiveWorkspaceState(JSON.stringify({...workspaceSnapshot,signedIn:true,accountId:"test",username:"Test",
                     selected:{id:"fixture",title:"Download fixture"},entries:[{id:"reply",type:"agentMessage",
-                    text:':codex-file-citation{path="/tmp/report.pdf" purpose="output"}\n\n:codex-file-citation{path="/tmp/backup.custom" purpose="output"}'}]}));
+                    text:':codex-file-citation{path="/tmp/report.pdf" purpose="output"}\n\n:codex-file-citation{path="/tmp/backup.custom" purpose="output"}\n\n:codex-file-citation{path="/tmp/large.bin" purpose="output"}'}]}));
                 return true;
             })()"""
             while (evaluate(fixture) != "true") {
@@ -251,6 +257,22 @@ class ChatRenderingTest {
                     destination.delete()
                 }
             }
+            // Show the real destination picker for a 10 GiB URL without fetching production data.
+            val largePicker = android.content.IntentFilter(android.content.Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(android.content.Intent.CATEGORY_OPENABLE)
+                addDataType("*/*")
+            }
+            val cancelled = instrumentation.addMonitor(largePicker,
+                android.app.Instrumentation.ActivityResult(android.app.Activity.RESULT_CANCELED, null), true)
+            try {
+                onView(withContentDescription("Download large.bin")).perform(click())
+                val until = SystemClock.elapsedRealtime() + 10000
+                while (evaluate("window.largeSaveClosed === true") != "true") {
+                    assertTrue("Cancel should finish the URL save", SystemClock.elapsedRealtime() < until)
+                    SystemClock.sleep(50)
+                }
+                assertEquals(1, cancelled.hits)
+            } finally { instrumentation.removeMonitor(cancelled) }
         }
     }
 

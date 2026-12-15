@@ -12,10 +12,9 @@ Local downloads require a current session and an exact source reference in
 the selected assistant item. The server obtains that item from the user's
 Codex runtime; paths supplied by the phone alone are insufficient. Regular
 users read inside their own container, limited to their workspace, temporary
-files and Codex artifacts. Symlinks and files over 100 MB are rejected. Public
+files and Codex artifacts. Symlinks and files over 10 GiB are rejected. Public
 HTTPS image requests carry no server session and do not follow redirects.
-Up to two chat downloads run at once. Files are cached privately by the app;
-only an explicit Open grants a viewer temporary read access.
+Up to two chat downloads run at once. The browser handles saved downloads directly. Android streams saved chat files into the selected document. Buffered previews have a separate 100 MiB limit.
 
 Send checks live thread metadata and starts the turn without downloading
 history. A cold chat resumes first; old servers retain a loaded-list fallback.

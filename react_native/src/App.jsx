@@ -965,9 +965,9 @@ function Workspace({ s, request, act, report }) {
                   <Button onPress={() => act("download", menu.params)}>
                     Save file
                   </Button>
-                  <Button onPress={() => act("external", menu.params)}>
+                  {!menu.downloadOnly && <Button onPress={() => act("external", menu.params)}>
                     Open in viewer
-                  </Button>
+                  </Button>}
                 </Row>
               </>
             ))}

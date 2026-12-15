@@ -77,7 +77,23 @@ const assert = require("node:assert/strict");
   const inboxItem = {id:"outside-recent", title:"Completed report", time:1700000000000, serial:12, unread:1};
   let peer, sequence = 0, reconnectGate, uploadGate, replayCompletion = false;
   const event = (method,params) => peer.send(JSON.stringify({type:'event',epoch:'test',sequence:++sequence,message:{method,params}}));
-  await page.route("https://workspace.test/**", async (route) => {
+  // Chromium's download manager can issue requests outside page interception.
+  const fileServer = require("node:http").createServer((req, res) => {
+    const url = new URL(req.url, "http://localhost");
+    const sources = [[reportPath, reportName, reportBytes], ["archive.custom", "archive.custom", binaryBytes]];
+    const file = sources.find(([source]) => require("node:crypto").createHash("sha256").update(source).digest("hex") === url.searchParams.get("file"));
+    if (!signed || req.method !== "GET" || url.pathname !== "/v1/chat-file" || !file ||
+        url.searchParams.get("threadId") !== "a" || url.searchParams.get("turnId") !== "t" || url.searchParams.get("itemId") !== "reply") {
+      res.writeHead(404).end();
+      return;
+    }
+    res.writeHead(200, {"Content-Type":"application/octet-stream", "Content-Length":file[2].length,
+      "Content-Disposition":"attachment; filename*=UTF-8''" + encodeURIComponent(file[1])}).end(file[2]);
+  });
+  await new Promise(resolve => fileServer.listen(0, "127.0.0.1", resolve));
+  fileServer.unref();
+  const fixtureOrigin = "http://127.0.0.1:" + fileServer.address().port;
+  await page.route(fixtureOrigin + "/**", async (route) => {
     const u = new URL(route.request().url()),
       p = u.pathname;
     if (p === "/downloads/web.json") return route.fulfill({ json: {
@@ -120,13 +136,19 @@ const assert = require("node:assert/strict");
         thread, {...thread, id:"b", name:"Another conversation"},
         ...Array.from({length:8}, (_, i) => ({...thread, id:"older-" + i, name:"Older chat " + i})),
       ] });
-      if (p === "/v1/chat-file") {
+      if (p === "/v1/chat-file-info") {
         const args = route.request().postDataJSON();
         assert.equal(args.threadId, "a");
         assert.equal(args.itemId, "reply");
         assert.equal(args.turnId, "t");
         assert([reportPath, "archive.custom"].includes(args.source));
-        return route.fulfill({contentType:"application/octet-stream", body:args.source === reportPath ? reportBytes : binaryBytes});
+        const file = require("node:crypto").createHash("sha256").update(args.source).digest("hex");
+        const query = new URLSearchParams({threadId:"a",turnId:"t",itemId:"reply",file});
+        return response({size:args.source === reportPath ? reportBytes.length : binaryBytes.length, url:"/v1/chat-file?" + query});
+      }
+      if (p === "/v1/chat-file") {
+        assert.equal(route.request().method(), "GET");
+        return route.continue();
       }
       if (p === "/v1/attachments") {
         if (uploadGate) await uploadGate;
@@ -295,7 +317,7 @@ const assert = require("node:assert/strict");
     }),
   );
   try {
-    await page.goto("https://workspace.test");
+    await page.goto(fixtureOrigin);
     const button = (name) => page.getByRole("button", { name, exact: true });
     const checkBrandMark = () => page.waitForFunction(() =>
       Array.from(document.images).some(img =>
@@ -664,7 +686,7 @@ const assert = require("node:assert/strict");
     await button("Close").click();
     await page.getByText("Other model", {exact:true}).waitFor();
     await selectedOptions.waitFor({state:"detached"});
-    await page.context().grantPermissions(["clipboard-read", "clipboard-write"], {origin:"https://workspace.test"});
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"], {origin:fixtureOrigin});
     const userText = page.getByText("Original follow-up", {exact: true});
     await userText.dblclick({position:{x:10,y:10}});
     assert.equal(await page.evaluate(() => getSelection().toString()), "Original");
@@ -784,7 +806,7 @@ const assert = require("node:assert/strict");
     assert.equal(await prompt.inputValue(), "Help me make a plan for ");
     await button("Access, Read only").click();
     await button("Switch to Codex mode").click();
-    await page.context().grantPermissions(["clipboard-read","clipboard-write"], {origin:"https://workspace.test"});
+    await page.context().grantPermissions(["clipboard-read","clipboard-write"], {origin:fixtureOrigin});
     await page.evaluate(async (png) => {
       const bytes = Uint8Array.from(atob(png), ch => ch.charCodeAt(0));
       await navigator.clipboard.write([new ClipboardItem({"image/png":new Blob([bytes],{type:"image/png"})})]);
@@ -1297,6 +1319,7 @@ const assert = require("node:assert/strict");
     console.error((await page.locator("body").innerText()).slice(0, 2000));
     throw e;
   } finally {
+    fileServer.close();
     await browser.close();
   }
 })().catch((e) => {

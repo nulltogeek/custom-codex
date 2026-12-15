@@ -2311,7 +2311,7 @@ class ChatController extends ChangeNotifier {
   }
 
   Future<Uint8List> artifact(Entry entry, Artifact artifact) async {
-    final source = artifact.source, current = threadId;
+    final source = artifact.source;
     if (source.startsWith('https://')) return bridge.publicImage(source);
     if (source.startsWith('data:image/')) {
       final uri = Uri.tryParse(source)?.data;
@@ -2333,19 +2333,27 @@ class ChatController extends ChangeNotifier {
         query: {'path': source},
       )).bodyBytes;
     }
-    final api = bridge;
+    return _requestChatFile(entry, source, (body) async => (await bridge.request(
+      'POST', '/v1/chat-file', timeout: const Duration(minutes: 15), body: body,
+    )).bodyBytes);
+  }
+
+  Future<Json?> artifactDownload(Entry entry, Artifact artifact) async {
+    try {
+      return await _requestChatFile(entry, artifact.source, (body) => bridge.json('POST', '/v1/chat-file-info', body: body));
+    } on BridgeHttpException catch (error) {
+      // Older bridges only offer the bounded, buffered save path.
+      if (error.statusCode == 405) return null;
+      rethrow;
+    }
+  }
+
+  Future<T> _requestChatFile<T>(Entry entry, String source, Future<T> Function(Json) request) async {
+    final current = threadId;
     final session = _session;
-    Future<Uint8List> download(String itemId) async => (await api.request(
-      'POST',
-      '/v1/chat-file',
-      timeout: const Duration(minutes: 15),
-      body: {
-        'threadId': current,
-        'itemId': itemId,
-        'turnId': entry.turn,
-        'source': source,
-      },
-    )).bodyBytes;
+    Future<T> download(String itemId) => request({
+      'threadId': current, 'itemId': itemId, 'turnId': entry.turn, 'source': source,
+    });
     try {
       return await download(entry.id);
     } on BridgeHttpException catch (error) {

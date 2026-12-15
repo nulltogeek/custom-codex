@@ -10,6 +10,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { executeFileOperation } from '../workspace-files.mjs';
 import { chatFile, chatFileReferences, localChatPath } from '../chat-files.mjs';
 
 test('chat file links support images, spaces, balanced parentheses, sandbox URLs and line suffixes', () => {
@@ -37,7 +38,7 @@ test('only files referenced by the requested assistant reply can be downloaded',
 });
 test('native generated images and paginated replies are supported; oversized outputs are rejected', async t => {
   const root = mkdtempSync(join(tmpdir(), 'chat-image-')); t.after(() => rmSync(root, { recursive: true, force: true }));
-  const path = join(root, 'generated.png'); writeFileSync(path, ''); truncateSync(path, 100 * 1024 * 1024 + 1);
+  const path = join(root, 'generated.png'); writeFileSync(path, ''); truncateSync(path, 10 * 1024 ** 3 + 1);
   const context = { call: async method => method === 'thread/read' ? { thread: { cwd: root, historyMode: 'paginated' } } :
     { data: [{ turnId: 'turn', item: { id: 'image', type: 'imageGeneration', savedPath: path } }] } };
   const input = { threadId: 'thread', turnId: 'turn', itemId: 'image', source: path };
@@ -69,10 +70,10 @@ test('output citations download literal filenames in the original assistant item
   await assert.rejects(chatFile(context, {...ids, file}, true), {status:403});
 });
 
-test('authenticated private chat download streams exactly 100 MB within the runtime frame limit', async t => {
+test('private downloads stream beyond 100 MiB and accept offsets through 10 GiB', async t => {
   const root = mkdtempSync(join(tmpdir(), 'chat-large-'));
   t.after(() => rmSync(root, {recursive:true, force:true}));
-  const path = join(root, 'large.bin'), size = 100 * 1024 * 1024;
+  const path = join(root, 'large.bin'), size = 101 * 1024 * 1024;
   writeFileSync(path, 'start');
   truncateSync(path, size - 3);
   appendFileSync(path, 'end');
@@ -101,8 +102,21 @@ test('authenticated private chat download streams exactly 100 MB within the runt
   assert.equal(response.status, 200);
   assert.equal(Number(response.headers.get('content-length')), size);
   assert.equal(await digest(response.body), await digest(createReadStream(path)));
+  const limit = 10 * 1024 ** 3;
+  truncateSync(path, limit - 3);
+  appendFileSync(path, 'end');
+  const infoUrl = url.split('?')[0] + '-info';
+  const info = await fetch(infoUrl, {method:'POST', headers:{...headers,'Content-Type':'application/json'},
+    body:JSON.stringify({threadId:'t',turnId:'turn',itemId:'item',source:'large.bin'})});
+  assert.deepEqual(await info.json(), {size:limit, url:new URL(url).pathname + new URL(url).search});
+  const head = await fetch(url, {headers});
+  assert.equal(head.status, 200);
+  assert.equal(Number(head.headers.get('content-length')), limit);
+  await head.body.cancel();
+  const last = await executeFileOperation(context, {action:'download', root, path:'large.bin', offset:limit-3});
+  assert.equal(Buffer.from(last.data, 'base64').toString(), 'end');
   appendFileSync(path, '!');
   const tooLarge = await fetch(url, {headers});
   assert.equal(tooLarge.status, 413);
-  assert.match((await tooLarge.json()).error, /100 MB/);
+  assert.match((await tooLarge.json()).error, /10 GB/);
 });

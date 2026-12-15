@@ -39,7 +39,7 @@ export function localChatPath(source, cwd) {
   return posix.resolve(cwd || '/', path);
 }
 
-export async function chatFile(context, input, byHash = false) {
+export async function chatFile(context, input, byHash = false, metadataOnly = false) {
   const sourceField = byHash ? 'file' : 'source';
   const keys = ['threadId', 'itemId', 'turnId', sourceField];
   if (!input || typeof input !== 'object' || Object.keys(input).some(key => !keys.includes(key)) ||
@@ -79,6 +79,12 @@ export async function chatFile(context, input, byHash = false) {
     if (!root) throw failure(403, 'This file is outside your private workspace.');
   }
   const request = { action: 'download', root, boundary: root, path: posix.relative(root, path) };
+  if (metadataOnly) {
+    const {size} = await executeFileOperation(context, {...request, metadataOnly:true});
+    const file = createHash('sha256').update(source).digest('hex');
+    const query = new URLSearchParams({threadId:input.threadId, turnId:input.turnId, itemId:item.id, file});
+    return {size, url:'/v1/chat-file?' + query};
+  }
   const first = await executeFileOperation(context, request);
   async function* chunks() {
     let part = first;

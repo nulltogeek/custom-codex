@@ -234,7 +234,7 @@ export function createHost({ broker, token, authentication, port = 8787, bindAdd
     if (!authorized(req)) return reply(401, { error: 'Authentication required' });
     const { broker, codexHome, backendPid, backendVersion, runtimeMode, liveProjects = () => [], uploadDirectory } = context;
     const downloadLink = req.method === 'GET' && req.url.startsWith('/v1/chat-file?');
-    if (downloadLink || (['/v1/files', '/v1/chat-file'].includes(req.url) && req.method === 'POST')) {
+    if (downloadLink || (['/v1/files', '/v1/chat-file', '/v1/chat-file-info'].includes(req.url) && req.method === 'POST')) {
       if (!['standalone','desktop-companion'].includes(runtimeMode)) { req.resume(); return reply(404, { error: 'Project files require the standalone server.' }); }
       const key = session?.userId ?? 'owner', count = filesInFlight.get(key) ?? 0;
       if (count >= 2 || totalFiles >= 8) { req.resume(); return reply(429, { error: 'Wait for current file operations to finish.' }); }
@@ -242,9 +242,14 @@ export function createHost({ broker, token, authentication, port = 8787, bindAdd
       try {
         const input = downloadLink ? Object.fromEntries(new URLSearchParams(req.url.slice(req.url.indexOf('?') + 1))) : await receiveFileRequest(req);
         if (!authorized(req)) return reply(401, { error: 'Authentication required' });
-        if (downloadLink || req.url === '/v1/chat-file') {
-          const file = await chatFile(context, input, downloadLink);
+        const info = req.url === '/v1/chat-file-info';
+        if (info || downloadLink || req.url === '/v1/chat-file') {
+          const file = await chatFile(context, input, downloadLink, info);
           if (!authorized(req)) return reply(401, { error: 'Authentication required' });
+          if (info) return reply(200, file);
+          // Older clients and inline previews buffer POST responses in memory.
+          if (!downloadLink && file.size > 100 * 1024 * 1024)
+            return reply(413, {error:'Use the updated app to download this large file.'});
           res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': file.size,
             'Content-Disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(file.name), 'X-Content-Type-Options': 'nosniff' });
           await pipeline(file.chunks, res); return;
