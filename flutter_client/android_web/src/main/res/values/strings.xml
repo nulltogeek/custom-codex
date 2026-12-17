@@ -8,6 +8,9 @@
     <string name="camera_unavailable">Couldn’t open the camera.</string>
     <string name="camera_empty">The camera didn’t save a photo.</string>
     <string name="checking_update">Checking for a new version…</string>
-    <string name="update_percent">%1$d%% of %2$s downloaded</string>
+    <string name="update_percent">%1$d%%</string>
+    <string name="update_size">%1$s of %2$s</string>
+    <string name="update_waiting">Waiting to download…</string>
+    <string name="update_paused">Paused · Android will retry</string>
     <string name="verifying_update">Verifying update…</string>
 </resources>

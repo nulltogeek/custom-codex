@@ -22,19 +22,41 @@ export async function serveWebAsset(req, res, directory) {
     if (!file.startsWith(root + sep)) return false;
     const info = await stat(file);
     if (!info.isFile()) return false;
-    const etag = `W/"${info.size.toString(16)}-${info.mtimeMs.toString(16)}"`;
+    const apk = /^\/downloads\/([0-9a-f]{64})\.apk$/.exec(path);
+    const etag = apk ? '"' + apk[1] + '"' : `W/"${info.size.toString(16)}-${info.mtimeMs.toString(16)}"`;
     const headers = {
       'Content-Type': mime[extname(file)] ?? 'application/octet-stream',
       'Cache-Control': 'no-cache', ETag: etag, 'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'same-origin', 'X-Frame-Options': 'DENY'
     };
+    if (apk) {
+      headers['Accept-Ranges'] = 'bytes';
+      const match = req.headers['if-match'];
+      if (match && match !== '*' && !match.split(',').some(tag => tag.trim() === etag)) {
+        res.writeHead(412, headers); res.end(); return true;
+      }
+    }
     const previous = req.headers['if-none-match']?.split(',').map(tag => tag.trim()) ?? [];
-    if (previous.includes(etag) || previous.includes(etag.slice(2)) || previous.includes('*')) {
+    if (previous.includes(etag) || previous.includes(etag.startsWith('W/') ? etag.slice(2) : 'W/' + etag) || previous.includes('*')) {
       res.writeHead(304, headers); res.end(); return true;
     }
-    res.writeHead(200, { ...headers, 'Content-Length': info.size });
+    let range;
+    const requested = req.headers.range;
+    if (apk && req.method === 'GET' && requested && (!req.headers['if-range'] || req.headers['if-range'] === etag)) {
+      const bytes = /^bytes=(\d*)-(\d*)$/.exec(requested);
+      if (bytes && (bytes[1] || bytes[2])) {
+        const start = bytes[1] ? Number(bytes[1]) : Math.max(0, info.size - Number(bytes[2]));
+        const end = bytes[1] && bytes[2] ? Math.min(Number(bytes[2]), info.size - 1) : info.size - 1;
+        if (start > end || start >= info.size) {
+          res.writeHead(416, { ...headers, 'Content-Range': 'bytes */' + info.size }); res.end(); return true;
+        }
+        range = { start, end };
+        headers['Content-Range'] = `bytes ${start}-${end}/${info.size}`;
+      }
+    }
+    res.writeHead(range ? 206 : 200, { ...headers, 'Content-Length': range ? range.end - range.start + 1 : info.size });
     if (req.method === 'HEAD') res.end();
-    else await pipeline(createReadStream(file), res).catch(() => res.destroy());
+    else await pipeline(createReadStream(file, range), res).catch(() => res.destroy());
     return true;
   } catch { return false; }
 }

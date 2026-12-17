@@ -1,0 +1,1 @@
+Android now downloads app updates in the background. Hide the progress dialog or switch apps while downloading. Reopen Check for updates to see the percentage and downloaded size.

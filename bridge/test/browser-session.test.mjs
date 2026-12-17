@@ -166,6 +166,15 @@ test('Flutter assets support revalidation and stay separate from the authenticat
   });
   assert.equal(cached.status, 304);
   assert.equal(await cached.text(), '');
+  const digest = 'a'.repeat(64), apk = '/downloads/' + digest + '.apk';
+  mkdirSync(join(directory, 'downloads'));
+  writeFileSync(join(directory, apk), '0123456789');
+  const resume = await fetch(base + apk, {headers:{Range:'bytes=4-', 'If-Match':'"' + digest + '"'}});
+  assert.equal(resume.status, 206);
+  assert.equal(resume.headers.get('content-range'), 'bytes 4-9/10');
+  assert.equal(await resume.text(), '456789');
+  assert.equal((await fetch(base + apk, {headers:{Range:'bytes=10-'}})).status, 416);
+  assert.equal((await fetch(base + apk, {headers:{'If-Match':'"another-version"'}})).status, 412);
   assert.equal((await fetch(base + '/escape.txt')).status, 401);
   assert.equal((await fetch(base + '/v1/host')).status, 401);
   assert.equal((await fetch(base + '/healthz')).status, 200);
