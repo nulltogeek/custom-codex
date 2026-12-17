@@ -1,0 +1,1 @@
+Swipe right across the page to open the sidebar from any mobile workspace section, including New chat and project files.

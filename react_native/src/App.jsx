@@ -199,7 +199,7 @@ function Workspace({ s, request, act, report }) {
     [scope, filter] = useState("All"),
     [fileProject, fp] = useState(null);
   const timer = useRef(null),
-    filesBack = useRef(null),
+    fileNavigation = useRef(null),
     fileOrigin = useRef("Projects"),
     restore = useRef(!s.selected),
     stamp = useRef(0);
@@ -224,11 +224,12 @@ function Workspace({ s, request, act, report }) {
   function cancelSearch() {
     clearTimeout(timer.current);
   }
+  function leaveFiles(action) {
+    D(false);
+    if (page === "Files" && fileNavigation.current) fileNavigation.current.guard(action);
+    else action();
+  }
   function nav(to, id = null) {
-    if (page === "Files" && filesBack.current) {
-      filesBack.current();
-      return;
-    }
     cancelSearch();
     restore.current = false;
     stamp.current++;
@@ -269,7 +270,7 @@ function Workspace({ s, request, act, report }) {
       D(false);
       return true;
     }
-    if (page === "Files" && filesBack.current) return filesBack.current();
+    if (page === "Files" && fileNavigation.current) return fileNavigation.current.back();
     if (page !== "Chats") {
       nav("Chats", s.projectId);
       return true;
@@ -376,13 +377,13 @@ function Workspace({ s, request, act, report }) {
       width={sidebarWidth}
       s={s}
       page={page}
-      nav={nav}
-      open={open}
-      createProject={() => editor()}
+      nav={(to, id) => leaveFiles(() => nav(to, id))}
+      open={chat => leaveFiles(() => open(chat))}
+      createProject={() => leaveFiles(() => editor())}
       update={update}
       saveOrder={(key, value) => act("sidebarLayout", {key, value})}
       toggleSection={(section) => act("toggleSidebarSection", { section })}
-      search={() => nav("Search")}
+      search={() => leaveFiles(() => nav("Search"))}
       close={() => (wide ? side(false) : D(false))}
     />
   );
@@ -423,7 +424,7 @@ function Workspace({ s, request, act, report }) {
       <Files
         project={fileProject}
         request={request}
-        setBack={filesBack}
+        navigationRef={fileNavigation}
         close={() => G(fileOrigin.current)}
       />
     ) : (
@@ -666,7 +667,7 @@ function Workspace({ s, request, act, report }) {
     );
   return (
     <View style={{flex:1}}>
-      <WorkspaceDrawer wide={wide} enabled={page !== "Files"} open={drawer} desktopOpen={sidebar}
+      <WorkspaceDrawer wide={wide} enabled={!wide || page !== "Files"} open={drawer} desktopOpen={sidebar}
         setOpen={D} width={sidebarWidth} panel={navContent}>
         <Row
           style={{
@@ -675,7 +676,7 @@ function Workspace({ s, request, act, report }) {
             flexWrap: "nowrap",
           }}
         >
-          {page !== "Files" && (
+          {(!wide || page !== "Files") && (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Open navigation"

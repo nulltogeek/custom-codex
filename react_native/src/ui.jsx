@@ -14,6 +14,7 @@ import { LoadingMark } from "./BrandMark";
 import { Entrance } from "./motion";
 import { plainText, textDirection } from "./textDirection";
 
+export const KeepHorizontalGesture = createContext(undefined);
 export const Colors = createContext({});
 export const useColors = () => useContext(Colors);
 export const themes = [
@@ -152,8 +153,10 @@ export function Button({
 }
 export function Field({ label, multiline, style, ...rest }) {
   const c = useColors();
+  const keepGesture = useContext(KeepHorizontalGesture);
   return (
     <TextInput
+      onTouchStart={keepGesture}
       accessibilityLabel={label}
       placeholder={label}
       placeholderTextColor={c.muted}

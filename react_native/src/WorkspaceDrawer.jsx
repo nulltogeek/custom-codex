@@ -1,7 +1,7 @@
-import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Animated, Easing, PanResponder, Platform, Pressable, StyleSheet, View } from "react-native";
 import { Motion } from "./motion";
-import { useColors } from "./ui";
+import { KeepHorizontalGesture, useColors } from "./ui";
 
 const web = Platform.OS === "web";
 const clamp = value => Math.max(0, Math.min(1, value));
@@ -12,6 +12,8 @@ export default function WorkspaceDrawer({wide, enabled, open, desktopOpen, setOp
   const progress = useRef(new Animated.Value(0)).current;
   const position = useRef(0), drag = useRef(null), foreground = useRef(null), drawerNode = useRef(null);
   const previousFocus = useRef(null), capturedDx = useRef(0);
+  const reservedGesture = useRef(false);
+  const keepGesture = useCallback(() => { reservedGesture.current = true; }, []);
   const [present, setPresent] = useState(false);
   const mobileOpen = enabled && !wide && open;
   useEffect(() => {
@@ -58,10 +60,11 @@ export default function WorkspaceDrawer({wide, enabled, open, desktopOpen, setOp
   const handlers = useRef({});
   handlers.current = {
     capture(g) {
-      if (wide || !enabled || g.numberActiveTouches !== 1 || Math.abs(g.dx) < 8 || Math.abs(g.dx) <= Math.abs(g.dy) * 1.4) return false;
-      const startX = g.moveX - g.dx;
+      if (wide || !enabled || reservedGesture.current || g.numberActiveTouches !== 1) return false;
+      if (Math.abs(g.dy) >= 8 && Math.abs(g.dy) > Math.abs(g.dx)) reservedGesture.current = true;
+      if (Math.abs(g.dx) < 8 || Math.abs(g.dx) <= Math.abs(g.dy) * 1.4) return false;
       capturedDx.current = g.dx;
-      return mobileOpen ? g.dx < 0 : startX <= 36 && g.dx > 0;
+      return mobileOpen ? g.dx < 0 : g.dx > 0;
     },
     grant() {
       progress.stopAnimation();
@@ -90,7 +93,10 @@ export default function WorkspaceDrawer({wide, enabled, open, desktopOpen, setOp
   const moving = !wide && enabled && (present || mobileOpen);
   const shift = progress.interpolate({inputRange:[0,1], outputRange:[0,width]});
   const slide = progress.interpolate({inputRange:[0,1], outputRange:[-width,0]});
-  return <View {...pan.panHandlers} style={{flex:1, flexDirection:"row", overflow:"hidden", backgroundColor:c.panel,
+  return <View {...pan.panHandlers}
+    onTouchStartCapture={e => { reservedGesture.current = e.nativeEvent.touches.length !== 1; }}
+    {...(web && {onMouseDownCapture:e => { reservedGesture.current = !mobileOpen && e.nativeEvent.pageX > 36; }})}
+    style={{flex:1, flexDirection:"row", overflow:"hidden", backgroundColor:c.panel,
     ...(web && !wide && {touchAction:"pan-y"})}}>
     {wide && enabled && desktopOpen && <View style={{width}}>{panel}</View>}
     {moving && <Animated.View ref={drawerNode} accessibilityViewIsModal={mobileOpen}
@@ -103,7 +109,7 @@ export default function WorkspaceDrawer({wide, enabled, open, desktopOpen, setOp
       ...(moving && {transform:[{translateX:shift}], borderRadius:18, overflow:"hidden"})}}>
       <View ref={foreground} style={{flex:1}} aria-hidden={mobileOpen}
         importantForAccessibility={mobileOpen ? "no-hide-descendants" : "auto"} pointerEvents={mobileOpen ? "none" : "auto"}>
-        {children}
+        <KeepHorizontalGesture.Provider value={keepGesture}>{children}</KeepHorizontalGesture.Provider>
       </View>
       {moving && <Animated.View pointerEvents={mobileOpen ? "auto" : "none"} style={[StyleSheet.absoluteFill,
         {backgroundColor:"#000", opacity:progress.interpolate({inputRange:[0,1], outputRange:[0,0.18]})}]}>

@@ -1,9 +1,9 @@
 import { LoadingMark } from "./BrandMark";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ScrollView, View } from "react-native";
 import { Button, Label, Field, Row, Sheet } from "./ui";
 
-export default function Files({ project, request, close, setBack }) {
+export default function Files({ project, request, close, navigationRef }) {
   const [root, R] = useState(0),
     [folder, F] = useState(""),
     [query, Q] = useState(""),
@@ -96,10 +96,10 @@ export default function Files({ project, request, close, setBack }) {
       seq.current++;
     };
   }, [project.id]);
-  useEffect(() => {
-    setBack.current = back;
+  useLayoutEffect(() => {
+    navigationRef.current = {back, guard};
     return () => {
-      setBack.current = null;
+      navigationRef.current = null;
     };
   });
   return (

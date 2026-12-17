@@ -371,16 +371,52 @@ const assert = require("node:assert/strict");
       },null,{timeout:3000});
       await touch("touchMove",15,420);await touch("touchEnd");
       await page.waitForFunction(()=>document.querySelector('[data-testid="workspace-pane"]').getBoundingClientRect().left===0);
-      await touch("touchStart",10,420);
-      await touch("touchMove",40,420);await touch("touchMove",145,420);
+      await touch("touchStart",190,420);
+      await touch("touchMove",220,420);await touch("touchMove",325,420);
       await page.waitForFunction(() => {
         const x = document.querySelector('[data-testid="workspace-pane"]').getBoundingClientRect().left;
         return x > 50 && x < 225;
       },null,{timeout:3000});
-      await touch("touchMove",270,420);await touch("touchEnd");
+      await touch("touchMove",404,420);await touch("touchEnd");
       await button("Close navigation").waitFor();
       await page.keyboard.press("Escape");
       await button("Open navigation").waitFor();
+      async function swipeOpen() {
+        await drawer.waitFor({state:"detached"});
+        await touch("touchStart",200,700);
+        for (const x of [230,280,340,410]) await touch("touchMove",x,700);
+        await touch("touchEnd");
+        await button("Close navigation").waitFor();
+      }
+      await swipeOpen();
+      await button("New chat").click();
+      await page.getByRole("heading", {name:"What would you like to build?"}).waitFor();
+      await swipeOpen();
+      await button("Settings").click();
+      await drawer.waitFor({state:"detached"});
+      await touch("touchStart",200,700);
+      await touch("touchMove",205,620);await touch("touchMove",210,490);await touch("touchEnd");
+      assert.equal(await drawer.count(), 0);
+      await swipeOpen();
+      await button("Code").click();
+      await button("Sample project").click();
+      releaseRead();
+      await button("readme.txt").click();
+      const contents = page.getByLabel("File contents");
+      await contents.fill("Keep this draft");
+      const field = await contents.boundingBox(), fieldY = field.y + field.height / 2;
+      await touch("touchStart",130,fieldY);
+      await touch("touchMove",210,fieldY);await touch("touchMove",345,fieldY);await touch("touchEnd");
+      assert.equal(await drawer.count(), 0);
+      await swipeOpen();
+      await button("Artifacts").click();
+      await button("Close").click();
+      assert.equal(await contents.inputValue(), "Keep this draft");
+      await swipeOpen();
+      await button("Artifacts").click();
+      await button("Discard edits").click();
+      await page.getByText("Chat artifacts", {exact:true}).waitFor();
+      assert.deepEqual(errors, []);
       await cdp.detach();
       console.log("PASS mobile drawer gestures and destinations");
       return;
@@ -777,10 +813,9 @@ const assert = require("node:assert/strict");
       await page.setViewportSize({width, height: 780});
       await page.waitForFunction(w => {
         const rect = document.getElementById("chat-composer").getBoundingClientRect();
-        return rect.width <= 700 && rect.x > 0 && rect.right < w;
+        return rect.width <= 700 && rect.x > 0 && rect.right < w && rect.y > 90 && rect.y < 540;
       }, width);
-      const box = await prompt.boundingBox();
-      assert(box.y > 90 && box.y < 540);
+
       await prompt.focus();
       const borderless = await prompt.evaluate(input => ({
         input: getComputedStyle(input).borderTopWidth,
@@ -792,6 +827,7 @@ const assert = require("node:assert/strict");
       const send = await button("Send").boundingBox();
       assert(summary.width > 0 && summary.x >= 0 && summary.x + summary.width <= width);
       const attach = await button("Attach a file").boundingBox();
+      const box = await prompt.boundingBox();
       const access = await button("Access, Host policy").boundingBox();
       assert(box.y + box.height <= attach.y + 1, "Writing area sits above the toolbar");
       assert(attach.x + attach.width <= access.x + 1 && access.x + access.width <= summary.x + 1);

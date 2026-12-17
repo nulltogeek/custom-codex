@@ -3,7 +3,7 @@ import { ActivityIndicator, Image, Pressable, ScrollView, View } from "react-nat
 import { LoadingMark } from "./BrandMark";
 import { accessChoices } from "./ComposerPopover";
 import { composerIcon } from "./composerIcons";
-import { Button, Label, Sheet, useColors } from "./ui";
+import { Button, Label, Sheet, KeepHorizontalGesture, useColors } from "./ui";
 
 function Icon({ name, color, size = 20 }) {
   return <Image accessible={false} source={composerIcon(name)} style={{ width: size, height: size, tintColor: color }} />;
@@ -58,9 +58,10 @@ export function ComposerToolbar({ openVoice, voiceActive, accessAnchor, modelAnc
 }
 
 export function AttachmentStrip({ files, preview, remove }) {
+  const keepGesture = React.useContext(KeepHorizontalGesture);
   const c = useColors();
   return (
-    <ScrollView horizontal keyboardShouldPersistTaps="always" showsHorizontalScrollIndicator={false}
+    <ScrollView horizontal onTouchStart={keepGesture} keyboardShouldPersistTaps="always" showsHorizontalScrollIndicator={false}
       contentContainerStyle={{ gap: 7 }}>
       {files.map((file, i) => (
         file.thumbnail ? <View key={file.id || i} style={{width:112,height:112,borderRadius:9,overflow:"hidden",backgroundColor:c.panel}}>

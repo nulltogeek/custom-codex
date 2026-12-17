@@ -4,7 +4,7 @@ import { Animated, View, Text, Image, Pressable, ScrollView, Alert, Linking, Pla
 import { outputCitations } from "../../bridge/output-citations";
 import MarkdownIt from "markdown-it";
 import { common, createLowlight } from "lowlight";
-import { Label, Button, Card, Field, Row, Sheet, useColors } from "./ui";
+import { Label, Button, Card, Field, Row, Sheet, KeepHorizontalGesture, useColors } from "./ui";
 import { plainText, textDirection } from "./textDirection";
 import dart from "highlight.js/lib/languages/dart";
 import dockerfile from "highlight.js/lib/languages/dockerfile";
@@ -125,6 +125,7 @@ function CopyButton({ label, text, onDark = false, iconOnly = false }) {
 }
 
 function Code({ token, cursor }) {
+  const keepGesture = React.useContext(KeepHorizontalGesture);
   const hint = token.info?.trim().toLowerCase().split(/\s/)[0] || "";
   const requested = aliases[hint] || hint;
   const text = token.content.replace(/\n$/, "");
@@ -164,7 +165,7 @@ function Code({ token, cursor }) {
         </Text>
         <CopyButton label="Copy code" text={text} onDark />
       </Row>
-      <ScrollView horizontal>
+      <ScrollView horizontal onTouchStart={keepGesture}>
         <Text
           accessible
           selectable
@@ -257,6 +258,7 @@ function inline(tokens, c, fileLinks, fadeDuration) {
   return rendered;
 }
 function MarkdownTable({ rows, alignments, cursor, fileLinks }) {
+  const keepGesture = React.useContext(KeepHorizontalGesture);
   const c = useColors();
   const { fontScale } = useWindowDimensions();
   const [availableWidth, setWidth] = useState(0);
@@ -275,7 +277,7 @@ function MarkdownTable({ rows, alignments, cursor, fileLinks }) {
   const web = Platform.OS === "web";
   return (
     <View onLayout={e => setWidth(e.nativeEvent.layout.width)} style={{ alignSelf: "stretch", minWidth: 0 }}>
-      <ScrollView horizontal nestedScrollEnabled>
+      <ScrollView horizontal onTouchStart={keepGesture} nestedScrollEnabled>
         <View role={web ? "table" : undefined}
           style={{ width, borderWidth: 1, borderColor: c.sectionBorder, borderRadius: 8, overflow: "hidden" }}>
           {rows.map((row, r) => (
