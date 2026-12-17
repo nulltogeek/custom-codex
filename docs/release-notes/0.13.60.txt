@@ -1,0 +1,1 @@
+Mute or unmute your microphone during a live voice call. On Android, keep talking when you switch apps and use the ongoing call notification to mute, unmute, return to the conversation, or hang up.

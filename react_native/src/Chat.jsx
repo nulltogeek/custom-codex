@@ -154,9 +154,13 @@ export default function Chat({ s, act, showPreview, request, report }) {
         <Label variant="error" style={{flex:1}}>{s.voiceNotice}</Label>
         <Button quiet onPress={() => act("dismissVoice")}>Dismiss</Button>
       </Row>}
-      {!!s.voicePhase && <Row style={{ paddingHorizontal:12, justifyContent:"space-between" }}>
-        <Label accessibilityLiveRegion="polite">{s.voicePhase}</Label>
-        <Button quiet onPress={() => act("voiceStop")}>End voice</Button>
+      {!!s.voicePhase && <Row style={{ paddingHorizontal:12, flexWrap:"wrap" }}>
+        <Label style={{flexGrow:1}} accessibilityLiveRegion="polite">{s.voicePhase}</Label>
+        <Button quiet selected={s.voiceMuted} label={s.voiceMuted ? "Unmute microphone" : "Mute microphone"}
+          onPress={() => act("voiceMute", {callId:s.voiceCallId, muted:!s.voiceMuted})}>
+          {s.voiceMuted ? "Unmute" : "Mute"}
+        </Button>
+        <Button quiet onPress={() => act("voiceStop", {callId:s.voiceCallId})}>End voice</Button>
       </Row>}
       {s.uploadProgress && <AttachmentProgress upload={s.uploadProgress} />}
       <Field multiline ref={input} nativeID="chat-composer" enterKeyHint="send"

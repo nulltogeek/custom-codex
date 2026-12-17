@@ -31,8 +31,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         minSdk = 30
         targetSdk = 35
-        versionCode = 113
-        versionName = "0.13.59"
+        versionCode = 114
+        versionName = "0.13.60"
         buildConfigField("String", "CODEX_SERVER_ORIGIN", "\"${codexServerOrigin.value()}\"")
     }
     System.getenv("CODEX_ANDROID_KEYSTORE")?.let {

@@ -15,6 +15,7 @@ window.endWorkspaceVoice = function endWorkspaceVoice(reason = "") {
   const call = workspaceCall;
   if (!call) return;
   workspaceCall = null;
+  call.microphoneReady?.();
   clearTimeout(call.timeout);
   clearTimeout(call.disconnect);
   call.stream?.getTracks().forEach(track => track.stop());
@@ -27,6 +28,13 @@ window.endWorkspaceVoice = function endWorkspaceVoice(reason = "") {
   voiceNotice = reason;
   voiceStateChanged();
 };
+function setWorkspaceVoiceMuted({callId, muted}) {
+  const call = workspaceCall;
+  if (!call || call.id !== callId || typeof muted !== "boolean") return;
+  call.muted = muted;
+  call.stream?.getAudioTracks().forEach(track => { track.enabled = !muted; });
+  voiceStateChanged();
+}
 window.workspaceVoiceClosed = raw => {
   const frame = JSON.parse(raw);
   if (workspaceCall?.id === frame.callId) window.endWorkspaceVoice(frame.error);
@@ -43,7 +51,7 @@ window.startWorkspaceVoice = async params => {
     throw Error("Use a browser or Android WebView with microphone and WebRTC support.");
   }
   const call = {id:Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2,"0")).join(""),
-    account:params._account, generation:params.generation, audio:new Audio(), phase:"Connecting voice…"};
+    account:params._account, generation:params.generation, audio:new Audio(), phase:"Connecting voice…", muted:false};
   stopVoicePreview();
   workspaceCall = call;
   voiceNotice = "";
@@ -52,11 +60,21 @@ window.startWorkspaceVoice = async params => {
     if (workspaceCall === call) window.endWorkspaceVoice("Voice connection timed out. Check the network and try again.");
   }, 45000);
   try {
+    if (nativePort) {
+      // Android must promote the call to a microphone foreground service while the app is visible.
+      await new Promise((resolve, reject) => {
+        call.microphoneReady = error => error ? reject(Error(error)) : resolve();
+        nativePort.postMessage(JSON.stringify({voiceMicrophone:call.id}));
+      });
+      delete call.microphoneReady;
+      if (workspaceCall !== call) return;
+    }
     const stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true, noiseSuppression:true}});
     if (workspaceCall !== call) { stream.getTracks().forEach(track => track.stop()); return; }
     call.stream = stream;
     const peer = call.peer = new RTCPeerConnection();
     stream.getAudioTracks().forEach(track => {
+      track.enabled = !call.muted;
       track.onended = () => { if (workspaceCall === call) window.endWorkspaceVoice("Microphone disconnected."); };
       peer.addTrack(track, stream);
     });
@@ -97,6 +115,6 @@ window.startWorkspaceVoice = async params => {
   }
 };
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) { stopVoicePreview(); window.endWorkspaceVoice(); }
+  if (document.hidden) stopVoicePreview();
 });
 window.addEventListener("pagehide", () => { stopVoicePreview(); window.endWorkspaceVoice(); });

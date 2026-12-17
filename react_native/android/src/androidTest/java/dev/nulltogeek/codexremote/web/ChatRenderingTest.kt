@@ -37,42 +37,103 @@ class ChatRenderingTest {
         }
     }
 
-    @Test fun realtimeVoiceControlsDoNotRequireDictation() {
-        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+    @Test fun liveVoiceRetainsMicrophoneAndPlaybackInBackground() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val ctx = instrumentation.targetContext
+        instrumentation.uiAutomation.grantRuntimePermission(ctx.packageName, android.Manifest.permission.RECORD_AUDIO)
+        if (android.os.Build.VERSION.SDK_INT >= 33)
+            instrumentation.uiAutomation.grantRuntimePermission(ctx.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
         val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)!!
         ActivityScenario.launch<ReactWorkspaceActivity>(launch).use { scenario ->
-            val fixture = """(() => {
-                if (typeof workspaceSnapshot === "undefined" || !workspaceSnapshot || workspaceSnapshot.starting || !nativePort) return false;
+            lateinit var activity: ReactWorkspaceActivity
+            scenario.onActivity { activity = it }
+            fun evaluate(script: String): String {
+                val latch = CountDownLatch(1)
+                var result = ""
+                instrumentation.runOnMainSync {
+                    activity.web.evaluateJavascript(script) { value -> result = value; latch.countDown() }
+                }
+                assertTrue(latch.await(4, TimeUnit.SECONDS))
+                return result
+            }
+            fun awaitCondition(script: String) {
+                val deadline = SystemClock.elapsedRealtime() + 20000
+                while (evaluate(script) != "true") {
+                    if (SystemClock.elapsedRealtime() >= deadline) fail("Timed out waiting for $script. " +
+                        evaluate("window.workspaceCommand && [workspaceSnapshot.voicePhase, workspaceSnapshot.voiceNotice]"))
+                    SystemClock.sleep(100)
+                }
+            }
+            awaitCondition("Boolean(window.workspaceCommand && workspaceSnapshot && !workspaceSnapshot.starting && nativePort)")
+            evaluate("""(() => {
                 receiveWorkspaceState(JSON.stringify({...workspaceSnapshot, signedIn:true, connected:true,
                     accountId:"fixture", username:"Fixture", selected:{id:"voice",title:"Voice chat"}, capabilities:{realtimeVoice:true}, canSend:true}));
-                return true;
-            })()"""
-            val deadline = SystemClock.elapsedRealtime() + 20000
-            while (true) {
-                val evaluated = CountDownLatch(1)
-                var ready = false
-                scenario.onActivity { it.web.evaluateJavascript(fixture) { result ->
-                    ready = result == "true"
-                    evaluated.countDown()
-                } }
-                assertTrue(evaluated.await(3, TimeUnit.SECONDS))
-                if (ready) break
-                assertTrue("The session should load", SystemClock.elapsedRealtime() < deadline)
-                SystemClock.sleep(80)
-            }
-            fun waitForText(text: String): androidx.test.espresso.ViewInteraction {
+                const dispatch = window.codexDispatch;
+                window.codexDispatch = async (op, p) => {
+                    if (op === "voicePrepare") return "voice";
+                    if (op === "voiceHangup") return;
+                    if (op !== "voiceOffer") return dispatch(op, p);
+                    // Supply the incoming media locally. The browser integration test exercises remote SDP and RTP.
+                    const audio = new AudioContext(), tone = audio.createOscillator(), dest = audio.createMediaStreamDestination();
+                    tone.connect(dest); tone.start();
+                    workspaceCall.peer.ontrack({streams:[dest.stream]});
+                    return new Promise(() => {});
+                };
+            })()""")
+            fun clickWhenVisible(text: String) {
                 val view = onView(withText(text))
                 val until = SystemClock.elapsedRealtime() + 5000
                 while (true) {
-                    try { view.check(matches(isDisplayed())); return view }
+                    try { view.check(matches(isDisplayed())); break }
                     catch (e: androidx.test.espresso.NoMatchingViewException) {
                         if (SystemClock.elapsedRealtime() >= until) throw e
-                        SystemClock.sleep(60)
+                        SystemClock.sleep(80)
                     }
                 }
+                view.perform(click())
             }
-            waitForText("Voice").perform(click())
-            waitForText("Start voice call")
+            clickWhenVisible("Voice")
+            clickWhenVisible("Start voice call")
+            awaitCondition("Boolean(workspaceCall?.audio.srcObject && !workspaceCall.audio.paused)")
+            clickWhenVisible("Mute")
+            awaitCondition("workspaceCall.stream.getAudioTracks()[0].enabled === false")
+            clickWhenVisible("Unmute")
+            awaitCondition("workspaceCall.stream.getAudioTracks()[0].enabled === true")
+
+            instrumentation.runOnMainSync { assertTrue(activity.moveTaskToBack(true)) }
+            awaitCondition("document.hidden")
+            val time = evaluate("workspaceCall.audio.currentTime").toDouble()
+            SystemClock.sleep(2000)
+            awaitCondition("workspaceCall.audio.currentTime > $time && !workspaceCall.audio.paused")
+            val audio = ctx.getSystemService(android.media.AudioManager::class.java)
+            assertTrue("Android must allow microphone input while the app is in the background",
+                audio.activeRecordingConfigurations.any { !it.isClientSilenced })
+            val notifications = ctx.getSystemService(android.app.NotificationManager::class.java)
+            fun callNotification() = notifications.activeNotifications.first { it.notification.channelId == "live_voice" }.notification
+            fun notificationAction(name: String) {
+                val deadline = SystemClock.elapsedRealtime() + 5000
+                while (true) {
+                    val action = callNotification().actions.firstOrNull { it.title == name }
+                    if (action != null) { action.actionIntent.send(); return }
+                    assertTrue("Missing notification action $name", SystemClock.elapsedRealtime() < deadline)
+                    SystemClock.sleep(60)
+                }
+            }
+            notificationAction("Mute")
+            awaitCondition("workspaceCall.stream.getAudioTracks()[0].enabled === false")
+            notificationAction("Unmute")
+            awaitCondition("workspaceCall.stream.getAudioTracks()[0].enabled === true")
+            callNotification().contentIntent.send()
+            awaitCondition("!document.hidden && workspaceCall?.stream?.active")
+            instrumentation.runOnMainSync { assertTrue(activity.moveTaskToBack(true)) }
+            awaitCondition("document.hidden")
+            notificationAction("End voice")
+            awaitCondition("workspaceCall === null")
+            val until = SystemClock.elapsedRealtime() + 5000
+            while (notifications.activeNotifications.any { it.notification.channelId == "live_voice" }) {
+                assertTrue("Call notification should close", SystemClock.elapsedRealtime() < until)
+                SystemClock.sleep(80)
+            }
         }
     }
 

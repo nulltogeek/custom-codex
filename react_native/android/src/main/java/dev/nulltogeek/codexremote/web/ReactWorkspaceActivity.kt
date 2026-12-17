@@ -10,6 +10,9 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.ResultReceiver
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
@@ -60,17 +63,73 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
     private var notificationTarget: ResponseAlertTarget? = null
     private var activityResumed = false
     private var voiceRequested = false
-    private var microphoneRequest: PermissionRequest? = null
+    private var permissionCall: String? = null
+    private var serviceCall: String? = null
+    private var voiceServiceReady = false
+    private var voiceMuted = false
 
     private fun eligibleMicrophone(request: PermissionRequest): Boolean =
-        voiceRequested && web.url == engine && trustedOrigin(request.origin) &&
+        voiceServiceReady && web.url == engine && trustedOrigin(request.origin) &&
             request.resources.contentEquals(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) &&
             notificationState()?.optBoolean("signedIn") == true
 
     private fun cancelMicrophone() {
         voiceRequested = false
-        microphoneRequest?.deny()
-        microphoneRequest = null
+        permissionCall = null
+        voiceServiceReady = false
+        if (serviceCall != null) {
+            stopService(Intent(this, LiveVoiceService::class.java))
+            serviceCall = null
+        }
+    }
+
+    private fun microphoneReply(id: String, error: String? = null) {
+        port?.let { send(it, "voiceMicrophoneReady", JSONObject().put("callId", id).put("error", error)) {} }
+    }
+
+    private fun prepareMicrophone(id: String) {
+        val state = notificationState() ?: return
+        if (state.optString("voiceCallId") != id || serviceCall != null || permissionCall != null) return
+        if (!activityResumed || !voiceRequested || !state.optBoolean("signedIn")) {
+            microphoneReply(id, "Open the workspace to start voice.")
+            return
+        }
+        voiceRequested = false
+        permissionCall = id
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            startVoiceService()
+        } else requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), VOICE_PERMISSION)
+    }
+
+    private fun startVoiceService() {
+        val id = permissionCall ?: return
+        if (!activityResumed || checkSelfPermission(Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        permissionCall = null
+        serviceCall = id
+        val muted = voiceMuted
+        val receiver = object : ResultReceiver(Handler(Looper.getMainLooper())) {
+            override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
+                if (serviceCall != id || isDestroyed) return
+                val active = port ?: return
+                val params = JSONObject().put("callId", id)
+                when (resultCode) {
+                    LiveVoiceService.READY -> {
+                        voiceServiceReady = true
+                        if (muted != voiceMuted) LiveVoiceService.update(this@ReactWorkspaceActivity, id, voiceMuted)
+                        microphoneReply(id)
+                    }
+                    LiveVoiceService.FAILED -> microphoneReply(id, "Android could not start the voice call.")
+                    LiveVoiceService.END -> send(active, "voiceStop", params) {}
+                    LiveVoiceService.MUTE, LiveVoiceService.UNMUTE ->
+                        send(active, "voiceMute", params.put("muted", resultCode == LiveVoiceService.MUTE)) {}
+                }
+            }
+        }
+        try {
+            LiveVoiceService.start(this, id, muted, receiver)
+        } catch (_: RuntimeException) {
+            microphoneReply(id, "Android could not start the voice call.")
+        }
     }
     private var monitorSettings: Triple<String, String, Boolean>? = null
     private var monitorSynced = false
@@ -204,17 +263,9 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
         web.settings.mediaPlaybackRequiresUserGesture = false
         web.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest) {
-                if (!activityResumed || !eligibleMicrophone(request) || microphoneRequest != null) {
-                    request.deny()
-                } else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                if (eligibleMicrophone(request) && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
                     request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
-                } else {
-                    microphoneRequest = request
-                    requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), VOICE_PERMISSION)
-                }
-            }
-            override fun onPermissionRequestCanceled(request: PermissionRequest) {
-                if (microphoneRequest === request) microphoneRequest = null
+                } else request.deny()
             }
         }
         root.startReactApplication(manager, "CustomCodex", null)
@@ -260,14 +311,18 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
     }
 
     override fun pageReady(url: String) {
+        cancelMicrophone()
         if (url != engine || isDestroyed) return
         val channel = web.createWebMessageChannel()
         port?.close()
         port = channel[0]
         channel[0].setWebMessageCallback(object : WebMessagePort.WebMessageCallback() {
             override fun onMessage(port: WebMessagePort, message: WebMessage) {
+                if (this@ReactWorkspaceActivity.port != port || isDestroyed || web.url != engine) return
                 val data = JSONObject(message.data ?: return)
-                if (data.has("fileAction")) {
+                if (data.has("voiceMicrophone")) {
+                    prepareMicrophone(data.getString("voiceMicrophone"))
+                } else if (data.has("fileAction")) {
                     if (this@ReactWorkspaceActivity.port == port && !isDestroyed && web.url == engine) {
                         startFileAction(data.optString("fileAction"))
                     }
@@ -285,6 +340,15 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
                 } else if (data.has("state")) {
                     latest = data.getString("state")
                     val state = JSONObject(latest!!)
+                    val id = state.optString("voiceCallId")
+                    val muted = state.optBoolean("voiceMuted")
+                    val expected = serviceCall ?: permissionCall
+                    if (expected != null && expected != id) {
+                        cancelMicrophone()
+                    } else if (voiceServiceReady && voiceMuted != muted) {
+                        LiveVoiceService.update(this@ReactWorkspaceActivity, id, muted)
+                    }
+                    voiceMuted = muted
                     responseNotifications.updateState(state)
                     syncResponseMonitor(state)
                     manager.currentReactContext?.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
@@ -340,7 +404,6 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
             }
             voiceRequested = true
         }
-        if (op == "voiceStop") cancelMicrophone()
         if (op == "snapshot") { promise.resolve(latest); return }
         if (op == "checkUpdate") { updater.check(true); promise.resolve(null); return }
         if (op == "responseNotificationStatus") { promise.resolve(notificationStatus().toString()); return }
@@ -554,12 +617,11 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, results)
         if (requestCode == VOICE_PERMISSION) {
-            microphoneRequest?.let { request ->
-                if (results.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED && eligibleMicrophone(request))
-                    request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
-                else request.deny()
+            if (results.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) startVoiceService()
+            else permissionCall?.let {
+                permissionCall = null
+                microphoneReply(it, "Allow microphone access to start a voice call.")
             }
-            microphoneRequest = null
         }
         if (requestCode == RESPONSE_PERMISSION) {
             syncResponseMonitor(retry = true)
@@ -572,6 +634,7 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
     override fun onResume() {
         super.onResume()
         activityResumed = true
+        startVoiceService()
         manager.onHostResume(this, this)
         syncResponseMonitor(retry = true)
         publishNotificationStatus()
@@ -583,11 +646,12 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
         super.onPause()
     }
     @Deprecated("Android back callback")
-    override fun onBackPressed() { manager.onBackPressed() }
+    override fun onBackPressed() {
+        if (voiceServiceReady) moveTaskToBack(true) else manager.onBackPressed()
+    }
     override fun invokeDefaultOnBackPressed() { super.onBackPressed() }
     override fun onStop() {
-        cancelMicrophone()
-        if (web.url == engine) web.evaluateJavascript("stopVoicePreview(); window.endWorkspaceVoice?.()", null)
+        if (web.url == engine) web.evaluateJavascript("stopVoicePreview()", null)
         super.onStop()
     }
 

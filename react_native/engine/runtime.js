@@ -54,7 +54,10 @@ const completionBelongsToSession = item => workspaceSnapshot?.signedIn &&
   item.origin === workspaceSnapshot.serverOrigin &&
   item.account === (workspaceSnapshot.accountId ?? workspaceSnapshot.username);
 function publishWorkspaceState() {
-  workspaceSnapshot.voicePhase = typeof workspaceCall !== "undefined" ? workspaceCall?.phase || "" : "";
+  const call = typeof workspaceCall !== "undefined" ? workspaceCall : null;
+  workspaceSnapshot.voicePhase = call?.phase || "";
+  workspaceSnapshot.voiceCallId = call?.id || "";
+  workspaceSnapshot.voiceMuted = call?.muted === true;
   workspaceSnapshot.voiceNotice = typeof voiceNotice !== "undefined" ? voiceNotice : "";
   workspaceSnapshot.voicePreview = voicePreview?.id ?? null;
   workspaceSnapshot.voicePreviewError = voicePreviewError;
@@ -271,7 +274,15 @@ window.codexDispatch = async (op, params = {}) => {
   if (op === "previewVoice") return playVoicePreview(params);
   if (op === "stopVoicePreview") return stopVoicePreview();
   if (op === "voiceStart") return window.startWorkspaceVoice(params);
-  if (op === "voiceStop") return window.endWorkspaceVoice();
+  if (op === "voiceStop") {
+    if (!params.callId || workspaceCall?.id === params.callId) window.endWorkspaceVoice();
+    return;
+  }
+  if (op === "voiceMute") return setWorkspaceVoiceMuted(params);
+  if (op === "voiceMicrophoneReady") {
+    if (workspaceCall?.id === params.callId) workspaceCall.microphoneReady?.(params.error);
+    return;
+  }
   if (op === "dismissVoice") { voiceNotice = ""; voiceStateChanged(); return; }
   if (op === "snapshot") return workspaceSnapshot;
   if (op === "send" && attaching)
