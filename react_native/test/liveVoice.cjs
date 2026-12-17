@@ -48,25 +48,57 @@ async function run(page, button) {
   await button("New chat").click();
   const field = page.getByLabel("Message Codex");
   await field.fill("Keep this typed draft");
+  // A rejected or cancelled permission prompt must keep the typed draft and release late tracks.
   await page.evaluate(() => {
-    window.SpeechRecognition = class {
-      start() { window.testDictation = this; }
-      stop() {
-        const result = [{transcript:"سلام دنیا"}];
-        result.isFinal = true;
-        this.onresult({results:[result]});
-        this.onend();
-      }
-      abort() { this.onend(); }
+    const media = navigator.mediaDevices;
+    const capture = media.getUserMedia.bind(media);
+    media.getUserMedia = () => {
+      media.getUserMedia = capture;
+      return Promise.reject(new DOMException("test", "NotAllowedError"));
     };
   });
   await button("Dictate message").click();
-  await page.getByText("Listening…").waitFor();
-  assert.equal(await page.evaluate(() => testDictation.lang), "fa-IR");
-  assert.equal(await button("Live voice").isDisabled(), true);
+  await page.getByText("Allow microphone access to dictate a message.").waitFor();
+  await button("Dismiss").click();
+  await page.evaluate(() => {
+    const media = navigator.mediaDevices;
+    const capture = media.getUserMedia.bind(media);
+    media.getUserMedia = () => new Promise(resolve => {
+      media.getUserMedia = capture;
+      window.finishPermission = async () => {
+        const stream = await capture({audio:true});
+        window.lateTrack = stream.getAudioTracks()[0];
+        resolve(stream);
+      };
+    });
+  });
+  await button("Dictate message").click();
+  await page.waitForFunction(() => Boolean(window.finishPermission));
   await button("Finish dictation").click();
+  await button("Dictate message").waitFor();
+  await page.evaluate(() => finishPermission());
+  await page.waitForFunction(() => lateTrack.readyState === "ended");
+  assert.equal(await field.inputValue(), "Keep this typed draft");
+  let uploaded, finishTranscription;
+  const provider = new Promise(resolve => { finishTranscription = resolve; });
+  await page.route("**/v1/dictation", async route => {
+    uploaded = route.request();
+    await provider;
+    await route.fulfill({json:{text:"سلام دنیا"}});
+  });
+  await button("Dictate message").click();
+  await page.getByText("Listening…").waitFor();
+  assert.equal(await button("Live voice").isDisabled(), true);
+  await page.evaluate(() => new Promise(resolve => activeDictation.recorder.addEventListener("dataavailable", resolve, {once:true})));
+  await button("Finish dictation").click();
+  await page.getByText("Transcribing…").waitFor();
+  await page.waitForFunction(() => activeDictation.recorder.stream.getTracks().every(track => track.readyState === "ended"));
+  finishTranscription();
   await page.waitForFunction(() => workspaceSnapshot.draft === "Keep this typed draft سلام دنیا");
   await page.waitForFunction(() => document.querySelector('[aria-label="Message Codex"]')?.value === "Keep this typed draft سلام دنیا");
+  assert.equal(uploaded.headers()["x-dictation-language"], "fa");
+  assert.match(uploaded.headers()["content-type"], /^audio\//);
+  assert(uploaded.postDataBuffer().length > 0);
   assert.equal(await page.evaluate(() => workspaceCall), null);
   await field.fill("Keep this typed draft");
   await page.evaluate(() => {

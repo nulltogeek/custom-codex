@@ -1,0 +1,1 @@
+Dictate directly into the message box on Android and web. Tap the microphone to record and tap again to transcribe with OpenAI. Review or edit your draft before sending. Requires gpt-4o-transcribe access on the server.

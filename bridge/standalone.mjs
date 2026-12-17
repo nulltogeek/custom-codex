@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { transcriptionProvider } from './dictation.mjs';
 import { execFile, spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { homedir, userInfo } from 'node:os';
@@ -174,8 +175,12 @@ export async function startStandalone({
       backendVersion = stdout.match(/\b\d+\.\d+\.\d+[a-zA-Z0-9.-]*/)?.[0] ?? 'unknown';
     } catch { throw Error('Configured Codex binary is unavailable; check CODEX_REAL_CLI_PATH'); }
   }
-  let pool, host, readProviderModels;
-  try { readProviderModels = createProviderModelReader(selectedProvider(codexHome)); }
+  let pool, host, readProviderModels, transcribe;
+  try {
+    const settings = selectedProvider(codexHome);
+    readProviderModels = createProviderModelReader(settings);
+    transcribe = transcriptionProvider(settings);
+  }
   catch { /* Native account sign-in uses the runtime catalogue directly. */ }
   const authentication = createUserAuthentication({ accountFile, initialLoginFile, username, usersFile, browserOrigin,
     onUserDisabled: id => { void pool?.stop(id); }, onUserDeleted: id => pool?.retire(id) });
@@ -186,7 +191,7 @@ export async function startStandalone({
     startRuntime, ...tenantOptions });
   host = createHost({ ...runtime, authentication, port, bindAddress, resolveRuntime: async session => {
     if (!session?.user) throw Object.assign(Error('Authentication required'), { status: 401 });
-    return session.user.id === 'owner' ? { ...runtime, readProviderModels,
+    return session.user.id === 'owner' ? { ...runtime, readProviderModels, transcribe,
       uploadDirectory: process.env.CODEX_UPLOAD_DIRECTORY ?? join(dirname(accountFile), 'uploads') } : pool.get(session.user);
   } });
   const close = async () => { host.close(); await pool.close(); return runtime.close(); };

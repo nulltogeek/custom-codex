@@ -32,6 +32,10 @@ Run `./scripts/build-local.sh` (or `--react-native`) to build the shared UI in `
 
 The build runs the bridge suite, session tests and Android lint. It stages the signed APK in `artifacts/custom-codex-react-native.apk` and the site in `react_native/build/web/`. Use `./scripts/deploy-react-native.sh --preview` and then `--apply` to publish both. The helper verifies the upload, preserves old APK links, atomically switches the static release symlink, and checks the public site, feed, health endpoint and APK bytes. The previous release directory is retained for rollback. The bridge keeps serving existing sessions during the switch.
 
+## Dictation
+
+The standalone bridge sends in-memory recordings to the selected provider's OpenAI-compatible audio transcription API using its server-side key. For a Codex gateway configured at `/backend-api/codex`, dictation uses `/v1/audio/transcriptions` on the same origin. Enable `gpt-4o-transcribe` for that key before publishing the microphone update. The client requests microphone permission when the user starts dictation and appends the returned text to the current draft.
+
 ## Deploy the backend there
 
 ```bash

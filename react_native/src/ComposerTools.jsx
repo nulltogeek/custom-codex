@@ -42,10 +42,10 @@ export function ComposerToolbar({ dictate, dictating, openVoice, voiceActive, ac
         <View style={{width:5,height:5,marginHorizontal:3,marginTop:-2,borderRightWidth:1,borderBottomWidth:1,borderColor:c.muted,transform:[{rotate:"45deg"}]}}/>
       </Pressable>
     </View>
-    {!voiceActive && <Pressable accessibilityRole="button" accessibilityLabel={dictating ? "Finish dictation" : "Dictate message"}
-      accessibilityState={{disabled:s.sending, selected:dictating}} disabled={s.sending} onPress={dictate}
+    {!voiceActive && <Pressable accessibilityRole="button" accessibilityLabel={s.dictationPhase === "transcribing" ? "Transcribing" : dictating ? "Finish dictation" : "Dictate message"}
+      accessibilityState={{disabled:s.sending || s.dictationPhase === "transcribing", selected:dictating}} disabled={s.sending || s.dictationPhase === "transcribing"} onPress={dictate}
       style={state => [hit,{width:44,backgroundColor:highlight(state)}]}>
-      {dictating ? <View style={{width:13,height:13,borderRadius:3,backgroundColor:c.accent}}/> :
+      {s.dictationPhase === "transcribing" ? <ActivityIndicator size="small" color={c.accent}/> : dictating ? <View style={{width:13,height:13,borderRadius:3,backgroundColor:c.accent}}/> :
         <Icon name="mic" size={22} color={c.ink}/>}
     </Pressable>}
     {s.capabilities?.realtimeVoice && !voiceActive && <Pressable accessibilityRole="button" accessibilityLabel="Live voice"

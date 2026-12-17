@@ -60,7 +60,7 @@ class ChatRenderingTest {
                 val deadline = SystemClock.elapsedRealtime() + 20000
                 while (evaluate(script) != "true") {
                     if (SystemClock.elapsedRealtime() >= deadline) fail("Timed out waiting for $script. " +
-                        evaluate("window.workspaceCommand && [workspaceSnapshot.voicePhase, workspaceSnapshot.voiceNotice]"))
+                        evaluate("window.workspaceCommand && [workspaceSnapshot.voicePhase, workspaceSnapshot.voiceNotice, workspaceSnapshot.dictationPhase, window.testRecordingError]"))
                     SystemClock.sleep(100)
                 }
             }
@@ -74,6 +74,7 @@ class ChatRenderingTest {
                     return window.testCaptionChannel = createChannel.apply(this, args);
                 };
                 window.codexDispatch = async (op, p) => {
+                    if (op === "dictate") return dispatch(op, p).catch(e => { window.testRecordingError = e.message; throw e; });
                     if (op === "appendDictation") {
                         receiveWorkspaceState(JSON.stringify({...workspaceSnapshot, draft:p.text,
                             composerVersion:workspaceSnapshot.composerVersion + 1}));
@@ -103,14 +104,20 @@ class ChatRenderingTest {
                 }
                 view.perform(click())
             }
-            val result = android.app.Instrumentation.ActivityResult(android.app.Activity.RESULT_OK,
-                android.content.Intent().putStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS, arrayListOf("پیام آزمایشی")))
-            val recognizer = instrumentation.addMonitor(android.content.IntentFilter(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH), result, true)
-            try {
-                clickWhenVisible("Dictate message", icon = true)
-                awaitCondition("workspaceSnapshot.draft === 'پیام آزمایشی' && !workspaceCall")
-                assertEquals(1, recognizer.hits)
-            } finally { instrumentation.removeMonitor(recognizer) }
+            evaluate("""(() => {
+                const original = window.fetch;
+                window.fetch = (url, options) => {
+                    if (url !== "/v1/dictation") return original(url, options);
+                    if (!options.body.size || !options.body.type.startsWith("audio/")) throw Error("Missing recording");
+                    return Promise.resolve(new Response(JSON.stringify({text:"پیام آزمایشی"})));
+                };
+            })()""")
+            clickWhenVisible("Dictate message", icon = true)
+            awaitCondition("workspaceSnapshot.dictationPhase === 'recording'")
+            evaluate("activeDictation.recorder.addEventListener('dataavailable', event => { if (event.data.size) window.testHasAudio = true; })")
+            awaitCondition("window.testHasAudio === true")
+            clickWhenVisible("Finish dictation", icon = true)
+            awaitCondition("workspaceSnapshot.draft === 'پیام آزمایشی' && !workspaceCall")
             clickWhenVisible("Live voice", icon = true)
             clickWhenVisible("Start voice call")
             awaitCondition("Boolean(workspaceCall?.audio.srcObject && !workspaceCall.audio.paused)")

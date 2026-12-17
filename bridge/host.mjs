@@ -1,3 +1,4 @@
+import { dictationHandler } from './dictation.mjs';
 import { pipeline } from 'node:stream/promises';
 import { createServer } from 'node:http';
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
@@ -120,6 +121,7 @@ export function createHost({ broker, token, authentication, port = 8787, bindAdd
     !req.headers.origin && timingSafeEqual(expected, digest(req.headers.authorization ?? ''));
   const defaults = { broker, codexHome, backendPid, backendVersion, runtimeMode, liveProjects, uploadDirectory };
   const uploadsInFlight = new Map(); let totalUploads = 0;
+  const dictate = dictationHandler();
   const filesInFlight = new Map(); let totalFiles = 0;
   const server = createServer({ requestTimeout: UPLOAD_REQUEST_TIMEOUT_MS }, async (req, res) => {
     if (req.method !== 'POST' || req.url !== '/v1/attachments') {
@@ -233,6 +235,9 @@ export function createHost({ broker, token, authentication, port = 8787, bindAdd
     catch (error) { return reply(error.status ?? 503, { error: error.status ? error.message : 'Your private workspace is unavailable. Contact the administrator.' }); }
     if (!authorized(req)) return reply(401, { error: 'Authentication required' });
     const { broker, codexHome, backendPid, backendVersion, runtimeMode, liveProjects = () => [], uploadDirectory } = context;
+    if (req.url === '/v1/dictation' && req.method === 'POST') {
+      return dictate(req, res, reply, context.transcribe, session?.user?.id ?? 'owner', () => authorized(req));
+    }
     const downloadLink = req.method === 'GET' && req.url.startsWith('/v1/chat-file?');
     if (downloadLink || (['/v1/files', '/v1/chat-file', '/v1/chat-file-info'].includes(req.url) && req.method === 'POST')) {
       if (!['standalone','desktop-companion'].includes(runtimeMode)) { req.resume(); return reply(404, { error: 'Project files require the standalone server.' }); }

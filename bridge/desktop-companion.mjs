@@ -6,6 +6,8 @@ import {isIP} from 'node:net';
 import {startRuntime} from './standalone.mjs';
 import {createDesktopTools} from './desktop-app-tools.mjs';
 import {createDesktopRuntime} from './desktop-runtime.mjs';
+import {selectedProvider} from './provider-gateway.mjs';
+import {transcriptionProvider} from './dictation.mjs';
 import {createHost} from './host.mjs';
 import {createUserAuthentication} from './users.mjs';
 
@@ -29,7 +31,9 @@ export async function startDesktopCompanion({
   const tools=createDesktopTools({callerThreadId});
   // Fail before starting a reader if this Desktop version lacks the required control API.
   await tools.json('list_projects',{});
-  let host,adapter;
+  let host,adapter,transcribe;
+  try { transcribe=transcriptionProvider(selectedProvider(codexHome)); }
+  catch { /* Desktop account sign-in can run without a provider API key. */ }
   const reader=await startRuntime({backendPath,codexHome,cwd:homedir(),onStopped:()=>{adapter?.close();host?.close();}});
   try {
     adapter=await createDesktopRuntime({reader,tools,codexHome,stateDirectory,uploadDirectory,defaultModel,defaultEffort});
@@ -40,7 +44,7 @@ export async function startDesktopCompanion({
     host=createHost({...adapter,authentication,port,bindAddress,webDirectory,uploadDirectory,
       resolveRuntime:async session=>{
         if(session?.user?.id!=='owner')throw Object.assign(Error('Desktop companion is owner-only'),{status:403});
-        return {...adapter,uploadDirectory};
+        return {...adapter,uploadDirectory,transcribe};
       }});
     const listeningPort=await host.listen();
     return {host,reader,adapter,port:listeningPort,bindAddress,async close(){host.close();adapter.close();await reader.close();}};

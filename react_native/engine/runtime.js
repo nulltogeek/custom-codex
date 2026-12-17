@@ -54,7 +54,9 @@ const completionBelongsToSession = item => workspaceSnapshot?.signedIn &&
   item.origin === workspaceSnapshot.serverOrigin &&
   item.account === (workspaceSnapshot.accountId ?? workspaceSnapshot.username);
 function publishWorkspaceState() {
+  workspaceSnapshot = {...workspaceSnapshot};
   const call = typeof workspaceCall !== "undefined" ? workspaceCall : null;
+  workspaceSnapshot.dictationPhase = typeof activeDictation !== "undefined" ? activeDictation?.phase || "" : "";
   workspaceSnapshot.voicePhase = call?.phase || "";
   workspaceSnapshot.voiceChatTitle = call?.title || "";
   workspaceSnapshot.voiceCallId = call?.id || "";
@@ -74,6 +76,10 @@ function publishWorkspaceState() {
 }
 window.receiveWorkspaceState = (raw) => {
   workspaceSnapshot = JSON.parse(raw);
+  if (typeof activeDictation !== "undefined" && activeDictation &&
+      (!selectionMatches(activeDictation.scope) || activeDictation.generation !== workspaceSnapshot.composerGeneration)) {
+    stopDictation(activeDictation.id, true);
+  }
   if (typeof workspaceCall !== "undefined" && workspaceCall && !voiceScopeMatches(workspaceCall, workspaceSnapshot)) {
     window.endWorkspaceVoice();
   }
@@ -275,6 +281,8 @@ function selectFiles(params) {
 }
 
 window.codexDispatch = async (op, params = {}) => {
+  if (op === "dictate") return recordDictation(params);
+  if (op === "finishDictation" || op === "cancelDictation") return stopDictation(params.id, op === "cancelDictation");
   if (op === "previewVoice") return playVoicePreview(params);
   if (op === "stopVoicePreview") return stopVoicePreview();
   if (op === "voiceStart") return window.startWorkspaceVoice(params);

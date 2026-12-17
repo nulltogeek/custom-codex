@@ -15,7 +15,7 @@ dart="$(dirname "$flutter")/cache/dart-sdk/bin/dart"
 "$dart" compile js --csp --packages=flutter_client/.dart_tool/package_config.json -O2 --no-source-maps \
   -o "$assets/session.js" react_native/engine/session.dart
 rm -f -- "$assets/session.js.deps"
-cp react_native/engine/{session.html,runtime.js,voice.js} flutter_client/web/file_actions.js "$assets/"
+cp react_native/engine/{session.html,runtime.js,voice.js,dictation.js} flutter_client/web/file_actions.js "$assets/"
 (cd "$client" && npm ci --no-fund --no-audit && npm run bundle:web && npm run bundle:android)
 # Compile with the exact Hermes shipped by this React Native package.
 "$client/node_modules/react-native/sdks/hermesc/linux64-bin/hermesc" -O -emit-binary \
@@ -25,4 +25,4 @@ gradle_args=()
 if [[ "$CODEX_GOOGLE_CDN" == 1 ]]; then gradle_args+=(-PcodexGoogleCdn=true); fi
 ./gradlew "${gradle_args[@]}" :reactNativeApk:testDebugUnitTest :reactNativeApk:lintRelease :reactNativeApk:assembleDebug :reactNativeApk:assembleRelease
 cp "$client/android/build/outputs/apk/release/reactNativeApk-release.apk" artifacts/custom-codex-react-native.apk
-node scripts/publish-app-update.mjs docs/release-notes/0.13.63.txt --react-native
+node scripts/publish-app-update.mjs docs/release-notes/0.13.64.txt --react-native

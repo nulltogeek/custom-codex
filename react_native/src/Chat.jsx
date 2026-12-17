@@ -2,7 +2,7 @@ import { LoadingMark } from "./BrandMark";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { FlatList, Platform, useWindowDimensions, View } from "react-native";
 import { Button, Field, Label, Row, Sheet, useColors } from "./ui";
-import { beginDictation, listenForImagePaste } from "./connection";
+import { dispatch, listenForImagePaste } from "./connection";
 import useChatScroll from "./useChatScroll";
 import QueueTray from "./QueueTray";
 import NewChat from "./NewChat";
@@ -15,6 +15,8 @@ import { isThinkingSummary, transcriptRows } from "./transcript";
 function MessageSeparator() {
   return <View style={{ height: 10 }} />;
 }
+
+let dictationSerial = 0;
 
 export default function Chat({ s, act, showPreview, request, report }) {
   const c = useColors(),
@@ -71,18 +73,21 @@ export default function Chat({ s, act, showPreview, request, report }) {
     return () => {
       const previous = dictation.current;
       dictation.current = null;
-      previous?.cancel();
+      if (previous) dispatch("cancelDictation", {id:previous}).catch(() => {});
     };
-  }, [s.composerGeneration, s.voiceCallId, s.selected?.archived]);
+  }, [s.accountId, s.username, s.composerGeneration, s.voiceCallId, s.selected?.archived]);
   async function dictate() {
-    if (dictation.current) { dictation.current.stop(); return; }
+    if (dictation.current) {
+      await dispatch("finishDictation", {id:dictation.current}).catch(e => report(e.message));
+      return;
+    }
     if (s.voicePhase || s.sending || s.selected?.archived) return;
     let session;
     try {
-      session = beginDictation(s.dictationLanguage || "");
+      session = String(++dictationSerial);
       dictation.current = session;
       setDictating(true);
-      const text = await session.result;
+      const text = await request("dictate", scoped({id:session, projectId:s.projectId, language:s.dictationLanguage, generation:s.composerGeneration}));
       if (dictation.current === session && text) {
         await request("appendDictation", scoped({text, generation:s.composerGeneration}));
       }
@@ -182,7 +187,7 @@ export default function Chat({ s, act, showPreview, request, report }) {
           remove={index => chatAct("removeAttachment", { index })}/>
       </View>}
       {s.uploadProgress && <AttachmentProgress upload={s.uploadProgress} />}
-      {dictating && <Label variant="muted" accessibilityLiveRegion="polite" style={{paddingHorizontal:12}}>Listening…</Label>}
+      {dictating && <Label variant="muted" accessibilityLiveRegion="polite" style={{paddingHorizontal:12}}>{s.dictationPhase === "transcribing" ? "Transcribing…" : s.dictationPhase === "recording" ? "Listening…" : "Opening microphone…"}</Label>}
       <Field multiline ref={input} nativeID="chat-composer" enterKeyHint="send"
         {...(Platform.OS === "web" ? {onKeyPress:webKeyPress, rows:1} : {
           cursorColor:c.accent, selectionHandleColor:c.accent, caretHidden:false,

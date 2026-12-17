@@ -1,3 +1,4 @@
+import { transcriptionProvider } from './dictation.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdirSync, writeFileSync, renameSync, lstatSync, existsSync } from 'node:fs';
@@ -37,6 +38,7 @@ export function createTenantPool({ directory: root, ownerHome, backendPath, back
       directory(root);
       const settings = providerSettings ?? selectedProvider(ownerHome);
       gateway = await createProviderGateway({ settings, socketPath: join(root, '.provider-' + randomBytes(8).toString('hex') + '.sock') });
+      gateway.transcribe = transcriptionProvider(settings);
       gateway.readProviderModels = createProviderModelReader(settings);
       return gateway;
     })().catch(error => { gatewayStarting = null; throw error; });
@@ -86,7 +88,7 @@ export function createTenantPool({ directory: root, ownerHome, backendPath, back
       throw failure('The private workspace could not start. Ask the administrator to check Docker and the configured runtime image.'); }
     const stop = runtime.close;
     runtime.close = async () => { shared.revoke(user.id); await execute(dockerPath, ['stop', '--time', '5', name], { timeout: 10000 }).catch(() => {}); return stop(); };
-    return { ...runtime, workspaceRoot, uploadDirectory, readProviderModels: shared.readProviderModels,
+    return { ...runtime, workspaceRoot, uploadDirectory, readProviderModels: shared.readProviderModels, transcribe: shared.transcribe,
       // These reads happen inside the container, so user-created symlinks cannot target host history.
       readHistory: (archived, cursor, searchTerm) => runtime.call('thread/list', { archived, cursor, searchTerm, limit: 50,
         sourceKinds: ['cli', 'vscode', 'exec', 'appServer', 'subAgent', 'unknown'] }),

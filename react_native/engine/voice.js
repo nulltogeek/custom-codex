@@ -7,7 +7,6 @@ function voiceScopeMatches(call, state) {
 }
 function voiceStateChanged() {
   if (!workspaceSnapshot) return;
-  workspaceSnapshot = {...workspaceSnapshot};
   publishWorkspaceState();
 }
 window.endWorkspaceVoice = function endWorkspaceVoice(reason = "") {
