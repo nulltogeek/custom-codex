@@ -1,3 +1,4 @@
+import WorkspaceVoice from "./WorkspaceVoice";
 import BrandMark, { LoadingMark } from "./BrandMark";
 import React, { useEffect, useRef, useState } from "react";
 import {
@@ -181,9 +182,6 @@ function Workspace({ s, request, act, report }) {
   const [page, G] = useState(s.selected ? "Conversation" : "Chats"),
     [menu, M] = useState(null),
     [drawer, D] = useState(false);
-  useEffect(() => {
-    if (s.voicePhase && (page !== "Conversation" || drawer || menu)) act("voiceStop");
-  }, [s.voicePhase, page, drawer, menu]);
   const [dismissedApprovals, setDismissedApprovals] = useState([]);
   const approvalAlert = s.connected && (s.approvalAlerts || []).find(alert =>
     !dismissedApprovals.includes(alert.key) &&
@@ -674,6 +672,7 @@ function Workspace({ s, request, act, report }) {
     );
   return (
     <View style={{flex:1}}>
+      <WorkspaceVoice s={s} act={act}/>
       <WorkspaceDrawer wide={wide} enabled={!wide || page !== "Files"} open={drawer} desktopOpen={sidebar}
         setOpen={D} width={sidebarWidth} panel={navContent}>
         <Row

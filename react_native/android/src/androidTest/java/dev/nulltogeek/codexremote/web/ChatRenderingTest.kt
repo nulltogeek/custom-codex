@@ -79,6 +79,7 @@ class ChatRenderingTest {
                             composerVersion:workspaceSnapshot.composerVersion + 1}));
                         return;
                     }
+                    if (op === "voicePlan") return {threadId:"voice"};
                     if (op === "voicePrepare") return "voice";
                     if (op === "voiceHangup") return;
                     if (op !== "voiceOffer") return dispatch(op, p);
@@ -90,7 +91,8 @@ class ChatRenderingTest {
                 };
             })()""")
             fun clickWhenVisible(text: String, icon: Boolean = false) {
-                val view = onView(if (icon) withContentDescription(text) else withText(text))
+                val matcher = if (icon) withContentDescription(text) else withText(text)
+                val view = onView(org.hamcrest.Matchers.allOf(matcher, isDisplayingAtLeast(95)))
                 val until = SystemClock.elapsedRealtime() + 5000
                 while (true) {
                     try { view.check(matches(isDisplayed())); break }
@@ -112,6 +114,19 @@ class ChatRenderingTest {
             clickWhenVisible("Live voice", icon = true)
             clickWhenVisible("Start voice call")
             awaitCondition("Boolean(workspaceCall?.audio.srcObject && !workspaceCall.audio.paused)")
+            clickWhenVisible("Open navigation", icon = true)
+            onView(withContentDescription("Close navigation")).check(matches(isDisplayed()))
+            androidx.test.espresso.Espresso.pressBack()
+            val closeDeadline = SystemClock.elapsedRealtime() + 5000
+            while (true) {
+                try { onView(withContentDescription("Close navigation")).check(doesNotExist()); break }
+                catch (e: AssertionError) {
+                    if (SystemClock.elapsedRealtime() >= closeDeadline) throw e
+                    SystemClock.sleep(60)
+                }
+            }
+            clickWhenVisible("Open navigation", icon = true)
+            clickWhenVisible("Settings", icon = true)
             clickWhenVisible("Mute")
             awaitCondition("workspaceCall.stream.getAudioTracks()[0].enabled === false")
             clickWhenVisible("Captions")

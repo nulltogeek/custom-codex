@@ -2,8 +2,7 @@
 let workspaceCall = null;
 let voiceNotice = "";
 function voiceScopeMatches(call, state) {
-  return state?.signedIn && state.connected && !state.selected?.archived &&
-    state.composerGeneration === call.generation &&
+  return state?.signedIn && state.connected && state.serverOrigin === call.origin &&
     (state.accountId ?? state.username) === call.account;
 }
 function voiceStateChanged() {
@@ -90,8 +89,8 @@ window.startWorkspaceVoice = async params => {
     throw Error("Use a browser or Android WebView with microphone and WebRTC support.");
   }
   const call = {id:Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2,"0")).join(""),
-    account:params._account, generation:params.generation, audio:new Audio(), phase:"Connecting voice…", muted:false,
-    transcribing:false, captions:[], captionId:0};
+    account:params._account, origin:state.serverOrigin, audio:new Audio(), phase:"Connecting voice…", muted:false,
+    title:state.selected?.title || state.selected?.name || "Voice chat", transcribing:false, captions:[], captionId:0};
   stopVoicePreview();
   workspaceCall = call;
   voiceNotice = "";
@@ -100,6 +99,8 @@ window.startWorkspaceVoice = async params => {
     if (workspaceCall === call) window.endWorkspaceVoice("Voice connection timed out. Check the network and try again.");
   }, 45000);
   try {
+    const plan = await window.codexDispatch("voicePlan", params);
+    if (workspaceCall !== call) return;
     if (nativePort) {
       // Android must promote the call to a microphone foreground service while the app is visible.
       await new Promise((resolve, reject) => {
@@ -142,11 +143,11 @@ window.startWorkspaceVoice = async params => {
     listenForVoiceCaptions(call, peer.createDataChannel("oai-events"));
     await peer.setLocalDescription(await peer.createOffer());
     if (workspaceCall !== call) return;
-    const threadId = await window.codexDispatch("voicePrepare", params);
+    const threadId = await window.codexDispatch("voicePrepare", {_account:call.account, plan});
     if (workspaceCall !== call) return;
     call.signaled = true;
     const {sdp} = await window.codexDispatch("voiceOffer", {
-      _account:call.account, _thread:threadId, callId:call.id, sdp:peer.localDescription.sdp,
+      _account:call.account, threadId, voice:state.callVoice, callId:call.id, sdp:peer.localDescription.sdp,
     });
     if (workspaceCall === call) await peer.setRemoteDescription({type:"answer", sdp});
   } catch (error) {

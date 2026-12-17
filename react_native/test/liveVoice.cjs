@@ -79,6 +79,13 @@ async function run(page, button) {
   await button("Live voice").click();
   await button("Start voice call").click();
   await button("Mute microphone").click();
+  // Change the selected thread while the microphone prompt is still pending.
+  assert.equal(await field.inputValue(), "Keep this typed draft");
+  await button("Open navigation").click();
+  await button("Search chats").click();
+  await button("Another conversation").click();
+  await page.waitForFunction(() => workspaceSnapshot.selected?.id === "b" && !workspaceSnapshot.reading);
+  await field.fill("Draft in the other chat");
   await page.evaluate(() => allowCapture());
   await page.getByText("Voice connected").waitFor();
   assert.equal(await page.evaluate(() => workspaceCall.stream.getAudioTracks()[0].enabled), false);
@@ -88,7 +95,8 @@ async function run(page, button) {
     return ["inbound-rtp","outbound-rtp"].every(type => stats.some(s => s.type === type &&
       (s.packetsReceived || s.packetsSent) > 0));
   });
-  assert.equal(await field.inputValue(), "Keep this typed draft");
+  assert.equal(await page.evaluate(() => workspaceSnapshot.selected?.id), "b");
+  assert.equal(await field.inputValue(), "Draft in the other chat");
   await page.evaluate(() => {
     window.voiceTrack = workspaceCall.peer.getSenders().find(sender => sender.track?.kind === "audio").track;
     window.originalPeer = workspaceCall.peer;
@@ -111,6 +119,23 @@ async function run(page, button) {
     [...(await originalPeer.getStats()).values()].some(s => s.type === "inbound-rtp" && s.packetsReceived > previous), await received());
   await page.evaluate(() => window.codexDispatch("voiceMute", {callId:"stale", muted:false}));
   assert.equal(await page.evaluate(() => voiceTrack.enabled), false);
+  await button("Open navigation").click();
+  await button("Sample project").click();
+  await page.waitForFunction(() => workspaceSnapshot.projectId === "p" && !workspaceSnapshot.selected);
+  await button("Open navigation").click();
+  await button("Settings").click();
+  await button("Speaking voice, Maple").click();
+  await button("Close").click();
+  const packets = () => page.evaluate(async () => {
+    const stats = [...(await workspaceCall.peer.getStats()).values()];
+    return [stats.find(s => s.type === "inbound-rtp").packetsReceived,
+      stats.find(s => s.type === "outbound-rtp").packetsSent];
+  });
+  await page.waitForFunction(async ([received, sent]) => {
+    const stats = [...(await originalPeer.getStats()).values()];
+    return originalPeer === workspaceCall.peer && stats.some(s => s.packetsReceived > received && s.type === "inbound-rtp")
+      && stats.some(s => s.packetsSent > sent && s.type === "outbound-rtp");
+  }, await packets());
   await button("Unmute microphone").click();
   await page.waitForFunction(() => voiceTrack.enabled && workspaceCall.peer === originalPeer);
   await fragment("input_transcript.added", "صدای من");
@@ -125,6 +150,7 @@ async function run(page, button) {
   await button("End voice").click();
   await page.waitForFunction(() => !workspaceCall && voiceTrack.readyState === "ended");
   assert.equal(await page.evaluate(() => workspaceSnapshot.voiceCaptions.length), 0);
+  await button("New chat").click();
   // Hanging up while the browser is still prompting must release a late grant.
   await page.evaluate(() => {
     const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);

@@ -1,6 +1,6 @@
 import { LoadingMark } from "./BrandMark";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { FlatList, Platform, ScrollView, useWindowDimensions, View } from "react-native";
+import { FlatList, Platform, useWindowDimensions, View } from "react-native";
 import { Button, Field, Label, Row, Sheet, useColors } from "./ui";
 import { beginDictation, listenForImagePaste } from "./connection";
 import useChatScroll from "./useChatScroll";
@@ -14,25 +14,6 @@ import { isThinkingSummary, transcriptRows } from "./transcript";
 
 function MessageSeparator() {
   return <View style={{ height: 10 }} />;
-}
-
-function LiveCaptions({rows, error}) {
-  const scroll = useRef(null), follow = useRef(true);
-  return <View style={{paddingHorizontal:12, paddingBottom:5}}>
-    {!!error && <Label variant="error">{error}</Label>}
-    {!rows.length && !error && <Label variant="muted">Waiting for speech…</Label>}
-    {!!rows.length && <ScrollView ref={scroll} nestedScrollEnabled style={{maxHeight:124}}
-      onScroll={({nativeEvent:e}) => {
-        follow.current = e.contentSize.height - e.layoutMeasurement.height - e.contentOffset.y < 32;
-      }} scrollEventThrottle={100} onContentSizeChange={() => {
-        if (follow.current) scroll.current?.scrollToEnd({animated:false});
-      }}>
-      {rows.map(row => <View key={row.id}>
-        <Label variant="small">{row.speaker}</Label>
-        <Label selectable>{row.text}</Label>
-      </View>)}
-    </ScrollView>}
-  </View>;
 }
 
 export default function Chat({ s, act, showPreview, request, report }) {
@@ -200,23 +181,6 @@ export default function Chat({ s, act, showPreview, request, report }) {
         <AttachmentStrip files={s.attachments} preview={showPreview}
           remove={index => chatAct("removeAttachment", { index })}/>
       </View>}
-      {!!s.voiceNotice && <Row style={{paddingHorizontal:12}}>
-        <Label variant="error" style={{flex:1}}>{s.voiceNotice}</Label>
-        <Button quiet onPress={() => act("dismissVoice")}>Dismiss</Button>
-      </Row>}
-      {!!s.voicePhase && <Row style={{ paddingHorizontal:12, flexWrap:"wrap" }}>
-        <Label style={{flexGrow:1}} accessibilityLiveRegion="polite">{s.voicePhase}</Label>
-        <Button quiet selected={s.voiceMuted} label={s.voiceMuted ? "Unmute microphone" : "Mute microphone"}
-          onPress={() => act("voiceMute", {callId:s.voiceCallId, muted:!s.voiceMuted})}>
-          {s.voiceMuted ? "Unmute" : "Mute"}
-        </Button>
-        <Button quiet selected={s.voiceTranscribing}
-          onPress={() => act("voiceTranscribe", {callId:s.voiceCallId, enabled:!s.voiceTranscribing})}>
-          {s.voiceTranscribing ? "Hide captions" : "Captions"}
-        </Button>
-        <Button quiet onPress={() => act("voiceStop", {callId:s.voiceCallId})}>End voice</Button>
-      </Row>}
-      {s.voiceTranscribing && <LiveCaptions rows={s.voiceCaptions} error={s.voiceCaptionError}/>}
       {s.uploadProgress && <AttachmentProgress upload={s.uploadProgress} />}
       {dictating && <Label variant="muted" accessibilityLiveRegion="polite" style={{paddingHorizontal:12}}>Listening…</Label>}
       <Field multiline ref={input} nativeID="chat-composer" enterKeyHint="send"

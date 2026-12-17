@@ -473,13 +473,15 @@ Future<Object?> execute(String operation, Json p) async {
         p['text'],
         (p['removed'] as List).cast<int>().toSet(),
       );
-    case 'voicePrepare':
+    case 'voicePlan':
       if (p['generation'] != s.composerGeneration) throw StateError('The open chat changed.');
-      return await s.prepareVoiceChat();
+      return s.planVoiceChat();
+    case 'voicePrepare':
+      return await s.prepareVoiceChat(object(p['plan']));
     case 'voiceOffer':
       return await s.call('bridge/voiceStart', {
-        'threadId': s.threadId, 'callId': p['callId'], 'sdp': p['sdp'],
-        if (callVoice.isNotEmpty) 'voice': callVoice,
+        'threadId': p['threadId'], 'callId': p['callId'], 'sdp': p['sdp'],
+        if (str(p['voice']).isNotEmpty) 'voice': p['voice'],
       });
     case 'voiceHangup':
       return await s.call('bridge/voiceStop', {'callId': p['callId']});

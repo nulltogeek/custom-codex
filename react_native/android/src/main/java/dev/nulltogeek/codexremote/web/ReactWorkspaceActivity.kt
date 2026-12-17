@@ -691,10 +691,10 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
         super.onPause()
     }
     @Deprecated("Android back callback")
-    override fun onBackPressed() {
-        if (voiceServiceReady) moveTaskToBack(true) else manager.onBackPressed()
+    override fun onBackPressed() { manager.onBackPressed() }
+    override fun invokeDefaultOnBackPressed() {
+        if (voiceServiceReady) moveTaskToBack(true) else super.onBackPressed()
     }
-    override fun invokeDefaultOnBackPressed() { super.onBackPressed() }
     override fun onStop() {
         if (web.url == engine) web.evaluateJavascript("stopVoicePreview()", null)
         super.onStop()

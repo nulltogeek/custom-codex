@@ -56,6 +56,7 @@ const completionBelongsToSession = item => workspaceSnapshot?.signedIn &&
 function publishWorkspaceState() {
   const call = typeof workspaceCall !== "undefined" ? workspaceCall : null;
   workspaceSnapshot.voicePhase = call?.phase || "";
+  workspaceSnapshot.voiceChatTitle = call?.title || "";
   workspaceSnapshot.voiceCallId = call?.id || "";
   workspaceSnapshot.voiceMuted = call?.muted === true;
   workspaceSnapshot.voiceTranscribing = call?.transcribing === true;

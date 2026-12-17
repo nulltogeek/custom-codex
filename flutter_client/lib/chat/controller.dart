@@ -1758,51 +1758,73 @@ class ChatController extends ChangeNotifier {
     }
   }
 
-  Future<Json> _startChat(Json options, String chosenModel) {
+  Json _startChatParams(Json options, String chosenModel) {
     final project = projects
         .where((p) => p['id'] == projectId)
         .firstOrNull;
     final roots = (project?['rootPaths'] as List?)?.whereType<String>();
     final directory =
         roots?.firstOrNull ?? str(capabilities['workspaceRoot']);
-    return call('thread/start', {
+    return {
       'historyMode': capabilities['inPlaceMessageEdits'] == true ? 'paginated' : 'legacy',
       ...options,
       if (project != null) 'projectId': project['id'],
       if (directory.isNotEmpty) 'cwd': directory,
       if (chosenModel.isNotEmpty) 'model': chosenModel,
-    });
+    };
   }
 
-  Future<String> prepareVoiceChat() async {
+  Json planVoiceChat() {
     if (!canSend || active || capabilities['realtimeVoice'] != true) {
       throw const BridgeException('Realtime voice is unavailable in this chat.');
     }
-    final selection = _selection, connection = _connection;
-    bool current() => selection == _selection && connection == _connection && !_disposed;
     final options = _turnOptions();
-    sending = true;
-    _change();
+    return {
+      'threadId': threadId,
+      'generation': _composerGeneration,
+      'connection': _connection,
+      if (threadId.isEmpty) 'start': _startChatParams(options, model) else 'resume': options,
+    };
+  }
+
+  Future<String> prepareVoiceChat(Json plan) async {
+    final id = str(plan['threadId']), session = _session;
+    bool connectedToCall() => !_disposed && connected && _connection == plan['connection'];
+    bool sameComposer() => _composerGeneration == plan['generation'] && threadId == id;
+    if (!connectedToCall()) throw const BridgeException('Voice connection lost.');
+    final lockComposer = sameComposer();
+    if (lockComposer) {
+      if (!canSend || active) throw const BridgeException('Open an idle chat to start voice.');
+      sending = true;
+      _change();
+    }
     try {
-      if (threadId.isEmpty) {
-        final draftKey = _draftId;
-        final result = await _startChat(options, model);
-        if (!current()) throw const BridgeException('The open chat changed.');
-        final chat = object(result['thread']);
-        if (str(chat['id']).isEmpty) throw const BridgeException('Could not create a voice chat.');
-        selected = {...chat, 'name': 'Voice chat'};
-        chats = [selected!, ...chats.where((c) => c['id'] != threadId)];
-        _rememberChat(selected!);
-        _saveChatOptions(threadId);
-        _saveDraft(_scope, threadId, draft);
-        _saveDraft(_scope, draftKey, '');
-      } else {
-        final ready = await _readyThread(threadId, options, current);
-        if (ready == null || !current()) throw const BridgeException('Open an idle chat to start voice.');
+      if (id.isNotEmpty) {
+        final ready = await _readyThread(id, object(plan['resume']), connectedToCall);
+        if (ready == null) throw const BridgeException('Open an idle chat to start voice.');
+        return id;
       }
-      return threadId;
+      final result = await call('thread/start', object(plan['start']));
+      if (!connectedToCall()) throw const BridgeException('Voice connection lost.');
+      final chat = object(result['thread']);
+      final createdId = str(chat['id']);
+      if (createdId.isEmpty) throw const BridgeException('Could not create a voice chat.');
+      // Only move the draft into the new thread if this composer is still on screen.
+      if (sameComposer()) {
+        final draftKey = _draftId;
+        selected = {...chat, 'name': 'Voice chat'};
+        chats = [selected!, ...chats.where((c) => c['id'] != createdId)];
+        _rememberChat(selected!);
+        _saveChatOptions(createdId);
+        _saveDraft(_scope, createdId, draft);
+        _saveDraft(_scope, draftKey, '');
+      }
+      return createdId;
     } finally {
-      if (!_disposed && connection == _connection) { sending = false; _change(); }
+      if (lockComposer && !_disposed && _session == session) {
+        sending = false;
+        _change();
+      }
     }
   }
 
@@ -1839,7 +1861,7 @@ class ChatController extends ChangeNotifier {
         });
       } else {
         if (id.isEmpty) {
-          final started = await _startChat(options, chosenModel);
+          final started = await call('thread/start', _startChatParams(options, chosenModel));
           final thread = object(started['thread']);
           id = str(thread['id']);
           if (id.isEmpty)

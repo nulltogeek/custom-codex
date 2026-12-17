@@ -1,0 +1,1 @@
+Keep the same live voice conversation while switching chats, projects, and settings. Call controls stay available across the workspace.
