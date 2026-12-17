@@ -363,13 +363,46 @@ const assert = require("node:assert/strict");
       await page.getByText("Project files",{exact:true}).waitFor();
       await button("Open navigation").click();
       await page.waitForFunction(()=>document.querySelector('[data-testid="workspace-pane"]').getBoundingClientRect().left > 339);
+      // A left drag on a recent chat should only move the drawer, even after a pause.
+      const recentChat = drawer.getByRole("button", {name:"Sample conversation", exact:true});
+      const row = await recentChat.boundingBox();
+      const x = Math.round(row.x + row.width / 2), y = Math.round(row.y + row.height / 2);
+      const pane = page.getByTestId("workspace-pane");
+      const left = () => pane.evaluate(el => el.getBoundingClientRect().left);
+      const width = await left();
+      await touch("touchStart",x,y);
+      await touch("touchMove",x-15,y);await touch("touchMove",x-48,y);
+      await page.waitForTimeout(180);
+      assert(Math.abs(await left() - (width - 48)) < 4);
+      await touch("touchEnd");
+      await page.waitForFunction(w => Math.abs(document.querySelector('[data-testid="workspace-pane"]').getBoundingClientRect().left - w) < 1,width);
       await touch("touchStart",220,420);
       await touch("touchMove",195,420);await touch("touchMove",100,420);
       await page.waitForFunction(() => {
         const x = document.querySelector('[data-testid="workspace-pane"]').getBoundingClientRect().left;
         return x > 135 && x < 335;
       },null,{timeout:3000});
-      await touch("touchMove",15,420);await touch("touchEnd");
+      await touch("touchMove",15,420);
+      // Sample the release from a partially closed position, as it appears on screen.
+      await pane.evaluate(el => {
+        window.drawerRelease = new Promise(resolve => {
+          window.addEventListener("touchend", () => {
+            const start = performance.now();
+            const frames = [];
+            function sample() {
+              const x = el.getBoundingClientRect().left;
+              frames.push(x);
+              if (x > 2 && performance.now() - start < 1000) requestAnimationFrame(sample);
+              else resolve({duration:performance.now()-start, frames});
+            }
+            requestAnimationFrame(sample);
+          }, {once:true, capture:true});
+        });
+      });
+      await touch("touchEnd");
+      const release = await page.evaluate(() => window.drawerRelease);
+      assert(release.duration >= 100 && release.frames.filter(x => x > 2).length >= 3,
+        "The remaining drawer should slide away visibly after release: " + JSON.stringify(release));
       await page.waitForFunction(()=>document.querySelector('[data-testid="workspace-pane"]').getBoundingClientRect().left===0);
       await touch("touchStart",190,420);
       await touch("touchMove",220,420);await touch("touchMove",325,420);

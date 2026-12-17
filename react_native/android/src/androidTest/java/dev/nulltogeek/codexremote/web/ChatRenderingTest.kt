@@ -334,7 +334,7 @@ class ChatRenderingTest {
                 }
                 return point
             }
-            fun drag(start: IntArray, dx: Int, dy: Int, hold: Long) {
+            fun drag(start: IntArray, dx: Int, dy: Int, hold: Long, beforeRelease: (() -> Unit)? = null) {
                 val down = SystemClock.uptimeMillis()
                 fun touch(action: Int, fraction: Float) {
                     val motion = android.view.MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
@@ -345,6 +345,7 @@ class ChatRenderingTest {
                 touch(android.view.MotionEvent.ACTION_DOWN, 0f)
                 SystemClock.sleep(hold)
                 for (i in 1..6) { touch(android.view.MotionEvent.ACTION_MOVE, i/6f); SystemClock.sleep(24) }
+                beforeRelease?.invoke()
                 touch(android.view.MotionEvent.ACTION_UP, 1f)
                 instrumentation.waitForIdleSync()
             }
@@ -363,8 +364,36 @@ class ChatRenderingTest {
                 edge[1] += view.height / 2
             }
             onView(withContentDescription("Resize sidebar")).check(doesNotExist())
-            drag(edge, -(edge[0]*0.7).toInt(), 0, 45)
-            SystemClock.sleep(300)
+            val drawerWidth = edge[0] + 4
+            val chatRow = center("First chat, Working, busy")
+            val shortDrag = drawerWidth / 6
+            drag(chatRow, -shortDrag, 0, 45) {
+                SystemClock.sleep(200)
+                drawer.check { view, _ ->
+                    assertEquals("The drawer should stay under the finger", -shortDrag.toDouble(), view.translationX.toDouble(), 8.0)
+                }
+            }
+            SystemClock.sleep(400)
+            drawer.check { view, _ -> assertEquals("A short, paused drag should reopen", 0f, view.translationX, 2f) }
+            assertEquals("null", evaluate("window.lastSidebarAction ?? null"))
+            val closingFrames = mutableSetOf<Int>()
+            drag(edge, -(edge[0]*0.7).toInt(), 0, 45) {
+                drawer.check { view, _ ->
+                    val atRelease = view.translationX
+                    view.postOnAnimation(object : Runnable {
+                        override fun run() {
+                            if (!view.isAttachedToWindow) return
+                            val x = view.translationX
+                            if (x < atRelease - 2 && x > -drawerWidth + 2) closingFrames.add(x.toInt())
+                            view.postOnAnimation(this)
+                        }
+                    })
+                }
+            }
+            SystemClock.sleep(350)
+            instrumentation.runOnMainSync {
+                assertTrue("Expected intermediate positions while closing: $closingFrames", closingFrames.size >= 3)
+            }
             awaitDescription("Open navigation")
             val middle = intArrayOf(edge[0] / 2, edge[1])
             drag(middle, 0, -100, 45)
@@ -405,6 +434,13 @@ class ChatRenderingTest {
             awaitValue("window.lastSidebarAction", "open/a")
             onView(withContentDescription("Open navigation")).perform(click())
             onView(withContentDescription("Inbox (1)")).perform(click())
+            val closeDeadline = SystemClock.elapsedRealtime() + 3000
+            var drawerClosed = false
+            while (!drawerClosed) {
+                drawer.check { _, missing -> drawerClosed = missing != null }
+                assertTrue("The closing transition should finish", SystemClock.elapsedRealtime() < closeDeadline)
+                if (!drawerClosed) SystemClock.sleep(20)
+            }
             awaitDescription("Completed report, unread reply")
             onView(withContentDescription("Completed report, unread reply")).perform(click())
             awaitValue("window.lastSidebarAction", "open/inbox-only")

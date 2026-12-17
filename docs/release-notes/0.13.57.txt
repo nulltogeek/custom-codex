@@ -1,0 +1,1 @@
+The mobile sidebar follows a leftward drag and glides into place on release. A short drag followed by a pause returns it to the open position.

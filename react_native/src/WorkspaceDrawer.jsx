@@ -17,22 +17,31 @@ export default function WorkspaceDrawer({wide, enabled, open, desktopOpen, setOp
   const [present, setPresent] = useState(false);
   const mobileOpen = enabled && !wide && open;
   useEffect(() => {
-    const id = progress.addListener(({value}) => { position.current = value; });
+    const id = progress.addListener(({value}) => {
+      if (!drag.current) position.current = value;
+    });
     return () => { progress.removeListener(id); progress.stopAnimation(); };
   }, [progress]);
 
   function settle(to) {
     progress.stopAnimation();
     if (to) setPresent(true);
-    if (reduced || !enabled || wide) {
+    const remaining = Math.abs(to - position.current);
+    if (reduced || !enabled || wide || remaining < 0.001) {
       position.current = to;
       progress.setValue(to);
       setPresent(!!to);
       return;
     }
-    Animated.timing(progress, {toValue:to, duration:Math.max(65, (duration + 65) * Math.abs(to - position.current)),
-      easing:Easing.out(Easing.cubic), useNativeDriver:!web,
-    }).start(({finished}) => { if (finished && !to) setPresent(false); });
+    Animated.timing(progress, {
+      toValue:to, duration:Math.max(90, (duration + 160) * Math.sqrt(remaining)),
+      easing:Easing.out(Easing.quad), useNativeDriver:!web,
+    }).start(({finished}) => {
+      if (finished) {
+        position.current = to;
+        if (!to) setPresent(false);
+      }
+    });
   }
   useLayoutEffect(() => {
     drag.current = null;
@@ -68,16 +77,25 @@ export default function WorkspaceDrawer({wide, enabled, open, desktopOpen, setOp
     },
     grant() {
       progress.stopAnimation();
-      drag.current = position.current + capturedDx.current / width;
-      progress.setValue(clamp(drag.current));
+      // PanResponder resets dx on grant. Include the movement that triggered capture.
+      const origin = position.current + capturedDx.current / width;
+      drag.current = {origin, movedAt:Date.now()};
+      position.current = clamp(origin);
+      progress.setValue(position.current);
       setPresent(true);
     },
     move(g) {
-      if (drag.current !== null) progress.setValue(clamp(drag.current + g.dx / width));
+      if (!drag.current) return;
+      drag.current.movedAt = Date.now();
+      position.current = clamp(drag.current.origin + g.dx / width);
+      progress.setValue(position.current);
     },
     release(g, cancelled) {
       if (drag.current === null) return;
-      const next = cancelled ? mobileOpen : Math.abs(g.vx) > 0.4 ? g.vx > 0 : drag.current + g.dx / width > 0.5;
+      // A pause before lifting cancels the momentum from the last move.
+      const velocity = Date.now() - drag.current.movedAt < 100 && Number.isFinite(g.vx) ? g.vx : 0;
+      const projection = Math.max(-0.35, Math.min(0.35, velocity * 120 / width));
+      const next = cancelled ? mobileOpen : position.current + projection > 0.5;
       drag.current = null;
       if (next === mobileOpen) settle(next ? 1 : 0);
       else setOpen(next);
@@ -91,8 +109,11 @@ export default function WorkspaceDrawer({wide, enabled, open, desktopOpen, setOp
     onPanResponderTerminate:(_,g) => handlers.current.release(g,true),
   }), []);
   const moving = !wide && enabled && (present || mobileOpen);
-  const shift = progress.interpolate({inputRange:[0,1], outputRange:[0,width]});
-  const slide = progress.interpolate({inputRange:[0,1], outputRange:[-width,0]});
+  const {shift, slide, shade} = useMemo(() => ({
+    shift:progress.interpolate({inputRange:[0,1], outputRange:[0,width]}),
+    slide:progress.interpolate({inputRange:[0,1], outputRange:[-width,0]}),
+    shade:progress.interpolate({inputRange:[0,1], outputRange:[0,0.18]}),
+  }), [progress, width]);
   return <View {...pan.panHandlers}
     onTouchStartCapture={e => { reservedGesture.current = e.nativeEvent.touches.length !== 1; }}
     {...(web && {onMouseDownCapture:e => { reservedGesture.current = !mobileOpen && e.nativeEvent.pageX > 36; }})}
@@ -112,7 +133,7 @@ export default function WorkspaceDrawer({wide, enabled, open, desktopOpen, setOp
         <KeepHorizontalGesture.Provider value={keepGesture}>{children}</KeepHorizontalGesture.Provider>
       </View>
       {moving && <Animated.View pointerEvents={mobileOpen ? "auto" : "none"} style={[StyleSheet.absoluteFill,
-        {backgroundColor:"#000", opacity:progress.interpolate({inputRange:[0,1], outputRange:[0,0.18]})}]}>
+        {backgroundColor:"#000", opacity:shade}]}>
         <Pressable accessible={false} onPress={() => setOpen(false)} style={{flex:1}} />
       </Animated.View>}
     </Animated.View>
