@@ -16,9 +16,9 @@ export function orderedItems(items, order) {
   return result.concat([...byId.values()]);
 }
 
-function pageY(event) {
+function point(event) {
   const touch = event.nativeEvent;
-  return (touch.changedTouches?.[0] ?? touch).pageY;
+  return touch.changedTouches?.[0] ?? touch;
 }
 
 export function SortableRows({ items, selected, title, activate, save, lockScroll, leading, showActivity = false }) {
@@ -47,20 +47,28 @@ export function SortableRows({ items, selected, title, activate, save, lockScrol
     save(next);
   }
   function begin(id, event) {
-    const y = pageY(event);
+    const {pageX:x, pageY:y} = point(event);
     if (gesture.current || !Number.isFinite(y)) return;
-    gesture.current = {id, y};
+    gesture.current = {id, x, y};
     lockScroll(true);
     paint({id, dy:0});
   }
+  function horizontal(event) {
+    const start = gesture.current;
+    if (!start) return false;
+    const {pageX, pageY} = point(event);
+    const dx = Math.abs(pageX - start.x);
+    return dx >= 8 && dx > 1.4 * Math.abs(pageY - start.y);
+  }
   function move(event) {
     const g = gesture.current;
-    if (g) paint({id:g.id, dy:pageY(event) - g.y});
+    if (g) paint({id:g.id, dy:point(event).pageY - g.y});
   }
   function finish(event) {
     const g = gesture.current;
     if (!g) return;
-    const dy = pageY(event) - g.y;
+    if (horizontal(event)) return clear();
+    const dy = point(event).pageY - g.y;
     const index = ids.indexOf(g.id);
     clear();
     if (index < 0 || !Number.isFinite(dy)) return;
@@ -111,7 +119,7 @@ export function SortableRows({ items, selected, title, activate, save, lockScrol
         onAccessibilityAction={() => setMenuId(item.id)}
         onStartShouldSetResponder={() => true}
         onResponderGrant={e => begin(item.id, e)} onResponderMove={move}
-        onResponderRelease={finish} onResponderTerminate={clear} onResponderTerminationRequest={() => false}
+        onResponderRelease={finish} onResponderTerminate={clear} onResponderTerminationRequest={horizontal}
         {...(web && {tabIndex:0, onClick:e => { if (e.detail === 0) setMenuId(item.id); },
           onKeyDown:e => {
             if (["Enter"," "].includes(e.key)) { e.preventDefault(); setMenuId(item.id); }

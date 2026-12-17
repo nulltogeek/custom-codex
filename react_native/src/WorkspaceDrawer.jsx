@@ -11,19 +11,20 @@ export default function WorkspaceDrawer({wide, enabled, open, desktopOpen, setOp
   const c = useColors(), {reduced, duration} = useContext(Motion);
   const progress = useRef(new Animated.Value(0)).current;
   const position = useRef(0), drag = useRef(null), foreground = useRef(null), drawerNode = useRef(null);
-  const previousFocus = useRef(null), capturedDx = useRef(0);
+  const previousFocus = useRef(null), touchX = useRef(null);
+  const settling = useRef(false), paused = useRef(false);
   const reservedGesture = useRef(false);
   const keepGesture = useCallback(() => { reservedGesture.current = true; }, []);
   const [present, setPresent] = useState(false);
   const mobileOpen = enabled && !wide && open;
   useEffect(() => {
-    const id = progress.addListener(({value}) => {
-      if (!drag.current) position.current = value;
-    });
+    const id = progress.addListener(({value}) => { position.current = value; });
     return () => { progress.removeListener(id); progress.stopAnimation(); };
   }, [progress]);
 
   function settle(to) {
+    paused.current = false;
+    settling.current = false;
     progress.stopAnimation();
     if (to) setPresent(true);
     const remaining = Math.abs(to - position.current);
@@ -33,11 +34,13 @@ export default function WorkspaceDrawer({wide, enabled, open, desktopOpen, setOp
       setPresent(!!to);
       return;
     }
+    settling.current = true;
     Animated.timing(progress, {
       toValue:to, duration:Math.max(90, (duration + 160) * Math.sqrt(remaining)),
-      easing:Easing.out(Easing.quad), useNativeDriver:!web,
+      easing:Easing.out(Easing.quad), useNativeDriver:false,
     }).start(({finished}) => {
       if (finished) {
+        settling.current = false;
         position.current = to;
         if (!to) setPresent(false);
       }
@@ -66,29 +69,47 @@ export default function WorkspaceDrawer({wide, enabled, open, desktopOpen, setOp
     };
   }, [mobileOpen, setOpen]);
 
+  function touchDown(x, reserved) {
+    reservedGesture.current = reserved;
+    touchX.current = x;
+    if (settling.current && !reserved) {
+      progress.stopAnimation();
+      settling.current = false;
+      paused.current = true;
+    }
+  }
+  function resumeIfPaused() {
+    if (paused.current && !drag.current) settle(mobileOpen ? 1 : 0);
+  }
+  function track(x) {
+    const active = drag.current;
+    if (!active || !Number.isFinite(x)) return;
+    const delta = x - active.lastX;
+    if (delta === 0) return;
+    active.lastX = x;
+    active.movedAt = Date.now();
+    // Clamp each move so reversing at either end responds to the very next pixel.
+    progress.setValue(clamp(position.current + delta / width));
+  }
+
   const handlers = useRef({});
   handlers.current = {
+    track,
     capture(g) {
       if (wide || !enabled || reservedGesture.current || g.numberActiveTouches !== 1) return false;
       if (Math.abs(g.dy) >= 8 && Math.abs(g.dy) > Math.abs(g.dx)) reservedGesture.current = true;
       if (Math.abs(g.dx) < 8 || Math.abs(g.dx) <= Math.abs(g.dy) * 1.4) return false;
-      capturedDx.current = g.dx;
-      return mobileOpen ? g.dx < 0 : g.dx > 0;
+      if (!paused.current && (mobileOpen ? g.dx >= 0 : g.dx <= 0)) return false;
+      if (touchX.current == null) touchX.current = g.moveX - g.dx;
+      return true;
     },
-    grant() {
+    grant(x) {
       progress.stopAnimation();
-      // PanResponder resets dx on grant. Include the movement that triggered capture.
-      const origin = position.current + capturedDx.current / width;
-      drag.current = {origin, movedAt:Date.now()};
-      position.current = clamp(origin);
-      progress.setValue(position.current);
+      paused.current = false;
+      settling.current = false;
+      drag.current = {lastX:touchX.current ?? x, movedAt:Date.now()};
       setPresent(true);
-    },
-    move(g) {
-      if (!drag.current) return;
-      drag.current.movedAt = Date.now();
-      position.current = clamp(drag.current.origin + g.dx / width);
-      progress.setValue(position.current);
+      track(x);
     },
     release(g, cancelled) {
       if (drag.current === null) return;
@@ -103,39 +124,49 @@ export default function WorkspaceDrawer({wide, enabled, open, desktopOpen, setOp
   };
   const pan = useMemo(() => PanResponder.create({
     onMoveShouldSetPanResponderCapture:(_,g) => handlers.current.capture(g),
-    onPanResponderGrant:() => handlers.current.grant(),
-    onPanResponderMove:(_,g) => handlers.current.move(g),
+    onPanResponderGrant:(_,g) => handlers.current.grant(g.moveX),
+    onPanResponderMove:(_,g) => handlers.current.track(g.moveX),
+    onPanResponderReject:(_,g) => handlers.current.release(g,true),
+    onPanResponderTerminationRequest:() => false,
     onPanResponderRelease:(_,g) => handlers.current.release(g,false),
     onPanResponderTerminate:(_,g) => handlers.current.release(g,true),
   }), []);
   const moving = !wide && enabled && (present || mobileOpen);
-  const {shift, slide, shade} = useMemo(() => ({
+  const {shift, shade} = useMemo(() => ({
     shift:progress.interpolate({inputRange:[0,1], outputRange:[0,width]}),
-    slide:progress.interpolate({inputRange:[0,1], outputRange:[-width,0]}),
     shade:progress.interpolate({inputRange:[0,1], outputRange:[0,0.18]}),
   }), [progress, width]);
   return <View {...pan.panHandlers}
-    onTouchStartCapture={e => { reservedGesture.current = e.nativeEvent.touches.length !== 1; }}
-    {...(web && {onMouseDownCapture:e => { reservedGesture.current = !mobileOpen && e.nativeEvent.pageX > 36; }})}
-    style={{flex:1, flexDirection:"row", overflow:"hidden", backgroundColor:c.panel,
-    ...(web && !wide && {touchAction:"pan-y"})}}>
-    {wide && enabled && desktopOpen && <View style={{width}}>{panel}</View>}
-    {moving && <Animated.View ref={drawerNode} accessibilityViewIsModal={mobileOpen}
-      importantForAccessibility={mobileOpen ? "auto" : "no-hide-descendants"} aria-hidden={!mobileOpen}
-      pointerEvents={mobileOpen ? "auto" : "none"} testID="mobile-sidebar"
-      style={{position:"absolute", top:0, bottom:0, left:0, width, transform:[{translateX:slide}]}}>
-      {panel}
-    </Animated.View>}
-    <Animated.View testID="workspace-pane" style={{flex:1, minWidth:0, backgroundColor:c.bg,
-      ...(moving && {transform:[{translateX:shift}], borderRadius:18, overflow:"hidden"})}}>
-      <View ref={foreground} style={{flex:1}} aria-hidden={mobileOpen}
-        importantForAccessibility={mobileOpen ? "no-hide-descendants" : "auto"} pointerEvents={mobileOpen ? "none" : "auto"}>
-        <KeepHorizontalGesture.Provider value={keepGesture}>{children}</KeepHorizontalGesture.Provider>
+    onTouchStartCapture={e => {
+      const touches = e.nativeEvent.touches;
+      touchDown(touches[0]?.pageX, touches.length !== 1);
+    }}
+    onTouchEndCapture={resumeIfPaused} onTouchCancelCapture={resumeIfPaused}
+    {...(web && {
+      onMouseDown:e => touchDown(e.nativeEvent.pageX, !mobileOpen && e.nativeEvent.pageX > 36),
+      onMouseUp:resumeIfPaused,
+    })}
+    style={{flex:1, overflow:"hidden", backgroundColor:c.panel, ...(web && !wide && {touchAction:"pan-y"})}}>
+    <Animated.View style={[StyleSheet.absoluteFill, {flexDirection:"row"},
+      !wide && enabled && {left:-width, transform:[{translateX:shift}]}]}>
+      {wide && enabled && desktopOpen && <View style={{width}}>{panel}</View>}
+      {!wide && enabled && <View style={{width}}
+        ref={drawerNode} accessibilityViewIsModal={mobileOpen}
+        importantForAccessibility={mobileOpen ? "auto" : "no-hide-descendants"} aria-hidden={!mobileOpen}
+        pointerEvents={mobileOpen ? "auto" : "none"} testID={moving ? "mobile-sidebar" : undefined}>
+        {moving && panel}
+      </View>}
+      <View testID="workspace-pane" style={{flex:1, minWidth:0, backgroundColor:c.bg,
+        ...(moving && {borderRadius:18, overflow:"hidden"})}}>
+        <View ref={foreground} style={{flex:1}} aria-hidden={mobileOpen}
+          importantForAccessibility={mobileOpen ? "no-hide-descendants" : "auto"} pointerEvents={mobileOpen ? "none" : "auto"}>
+          <KeepHorizontalGesture.Provider value={keepGesture}>{children}</KeepHorizontalGesture.Provider>
+        </View>
+        {moving && <Animated.View pointerEvents={mobileOpen ? "auto" : "none"} style={[StyleSheet.absoluteFill,
+          {backgroundColor:"#000", opacity:shade}]}>
+          <Pressable accessible={false} onPress={() => setOpen(false)} style={{flex:1}} />
+        </Animated.View>}
       </View>
-      {moving && <Animated.View pointerEvents={mobileOpen ? "auto" : "none"} style={[StyleSheet.absoluteFill,
-        {backgroundColor:"#000", opacity:shade}]}>
-        <Pressable accessible={false} onPress={() => setOpen(false)} style={{flex:1}} />
-      </Animated.View>}
     </Animated.View>
   </View>;
 }

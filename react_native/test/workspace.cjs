@@ -404,6 +404,47 @@ const assert = require("node:assert/strict");
       assert(release.duration >= 100 && release.frames.filter(x => x > 2).length >= 3,
         "The remaining drawer should slide away visibly after release: " + JSON.stringify(release));
       await page.waitForFunction(()=>document.querySelector('[data-testid="workspace-pane"]').getBoundingClientRect().left===0);
+      // Follow a single finger back immediately after it traverses the full drawer.
+      async function checkReversal(start, pastEnd, back, expected) {
+        await touch("touchStart",start,680);
+        await touch("touchMove",(start+pastEnd)/2,680);
+        await touch("touchMove",pastEnd,680);
+        const at = x => page.waitForFunction(target => Math.abs(
+          document.querySelector('[data-testid="workspace-pane"]').getBoundingClientRect().left - target) <= 2, x, {timeout:3000});
+        await at(pastEnd > start ? width : 0);
+        await touch("touchMove",back,680);
+        await at(expected);
+        await page.evaluate(() => receiveWorkspaceState(JSON.stringify({...workspaceSnapshot})));
+        await pane.evaluate(async (el, expected) => {
+          for (let i = 0; i < 5; i++) {
+            await new Promise(requestAnimationFrame);
+            const paneX = el.getBoundingClientRect().left;
+            const drawerRight = document.querySelector('[data-testid="mobile-sidebar"]').getBoundingClientRect().right;
+            if (Math.abs(paneX - expected) > 3 || Math.abs(drawerRight - paneX) > 1)
+              throw Error("Drawer lost the finger on reversal: " + JSON.stringify({expected,paneX,drawerRight}));
+          }
+        }, expected);
+        await touch("touchEnd");
+      }
+      await checkReversal(12,405,375,width-30);
+      await page.waitForFunction(w => document.querySelector('[data-testid="workspace-pane"]').getBoundingClientRect().left >= w-1,width);
+      await checkReversal(405,12,42,30);
+      await drawer.waitFor({state:"detached"});
+      // Catch the closing drawer, hold it, then pull it back open.
+      await button("Open navigation").click();
+      await page.waitForFunction(w => document.querySelector('[data-testid="workspace-pane"]').getBoundingClientRect().left >= w-1,width);
+      const grip = await drawer.getByRole("button", {name:"Reorder Sample conversation", exact:true}).boundingBox();
+      const gripX = grip.x + grip.width / 2, gripY = grip.y + grip.height / 2;
+      await touch("touchStart",gripX,gripY);
+      await touch("touchMove",gripX-70,gripY);await touch("touchMove",gripX-180,gripY);await touch("touchEnd");
+      await touch("touchStart",125,680);
+      const caught = await left();
+      await page.waitForTimeout(250);
+      const held = await left();
+      assert(caught > 2 && caught < width-2 && Math.abs(held-caught) <= 2, "Touching the moving drawer should hold it in place: " + JSON.stringify({caught,held}));
+      await touch("touchMove",150,680);await touch("touchMove",350,680);await touch("touchEnd");
+      await button("Close navigation").click();
+      await drawer.waitFor({state:"detached"});
       await touch("touchStart",190,420);
       await touch("touchMove",220,420);await touch("touchMove",325,420);
       await page.waitForFunction(() => {

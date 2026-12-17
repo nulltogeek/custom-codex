@@ -334,7 +334,7 @@ class ChatRenderingTest {
                 }
                 return point
             }
-            fun drag(start: IntArray, dx: Int, dy: Int, hold: Long, beforeRelease: (() -> Unit)? = null) {
+            fun drag(start: IntArray, dx: Int, dy: Int, hold: Long, reverseBy: Int = 0, beforeRelease: (() -> Unit)? = null) {
                 val down = SystemClock.uptimeMillis()
                 fun touch(action: Int, fraction: Float) {
                     val motion = android.view.MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
@@ -345,8 +345,10 @@ class ChatRenderingTest {
                 touch(android.view.MotionEvent.ACTION_DOWN, 0f)
                 SystemClock.sleep(hold)
                 for (i in 1..6) { touch(android.view.MotionEvent.ACTION_MOVE, i/6f); SystemClock.sleep(24) }
+                val end = if (reverseBy == 0) 1f else 1f + reverseBy.toFloat() / dx
+                if (reverseBy != 0) touch(android.view.MotionEvent.ACTION_MOVE, end)
                 beforeRelease?.invoke()
-                touch(android.view.MotionEvent.ACTION_UP, 1f)
+                touch(android.view.MotionEvent.ACTION_UP, end)
                 instrumentation.waitForIdleSync()
             }
             fun awaitValue(expression: String, expected: String) {
@@ -358,33 +360,43 @@ class ChatRenderingTest {
             }
             val drawer = onView(withTagValue(org.hamcrest.Matchers.equalTo<Any>("mobile-sidebar")))
             val edge = IntArray(2)
+            var drawerWidth = 0
             drawer.check { view, _ ->
+                drawerWidth = view.width
                 view.getLocationOnScreen(edge)
                 edge[0] += view.width - 4
                 edge[1] += view.height / 2
             }
             onView(withContentDescription("Resize sidebar")).check(doesNotExist())
-            val drawerWidth = edge[0] + 4
+            fun screenX(view: View): Int = IntArray(2).also { view.getLocationOnScreen(it) }[0]
             val chatRow = center("First chat, Working, busy")
             val shortDrag = drawerWidth / 6
             drag(chatRow, -shortDrag, 0, 45) {
                 SystemClock.sleep(200)
                 drawer.check { view, _ ->
-                    assertEquals("The drawer should stay under the finger", -shortDrag.toDouble(), view.translationX.toDouble(), 8.0)
+                    assertEquals("The drawer should stay under the finger", -shortDrag.toDouble(), screenX(view).toDouble(), 8.0)
                 }
             }
             SystemClock.sleep(400)
-            drawer.check { view, _ -> assertEquals("A short, paused drag should reopen", 0f, view.translationX, 2f) }
+            drawer.check { view, _ -> assertEquals("A short, paused drag should reopen", 0f, screenX(view).toFloat(), 2f) }
             assertEquals("null", evaluate("window.lastSidebarAction ?? null"))
+            drag(center("Reorder First chat"), -shortDrag, 0, 45) {
+                SystemClock.sleep(160)
+                drawer.check { view, _ -> assertEquals("A horizontal drag on a grip moves the drawer",
+                    -shortDrag.toDouble(), screenX(view).toDouble(), 4.0) }
+            }
+            SystemClock.sleep(320)
+            onView(withText("Move up")).check(doesNotExist())
             val closingFrames = mutableSetOf<Int>()
             drag(edge, -(edge[0]*0.7).toInt(), 0, 45) {
                 drawer.check { view, _ ->
-                    val atRelease = view.translationX
+                    val atRelease = screenX(view)
                     view.postOnAnimation(object : Runnable {
                         override fun run() {
                             if (!view.isAttachedToWindow) return
-                            val x = view.translationX
-                            if (x < atRelease - 2 && x > -drawerWidth + 2) closingFrames.add(x.toInt())
+                            val x = screenX(view)
+                            if (x <= -drawerWidth + 2) return
+                            if (x < atRelease - 2 && x > -drawerWidth + 2) closingFrames.add(x)
                             view.postOnAnimation(this)
                         }
                     })
@@ -398,10 +410,23 @@ class ChatRenderingTest {
             val middle = intArrayOf(edge[0] / 2, edge[1])
             drag(middle, 0, -100, 45)
             drawer.check(doesNotExist())
+            val fullTravel = drawerWidth + 24
+            val reversal = drawerWidth / 10
+            fun checkReverse(startX: Int, dx: Int, reverseBy: Int, expected: Int) {
+                drag(intArrayOf(startX, middle[1]), dx, 0, 45, reverseBy) {
+                    SystemClock.sleep(160)
+                    drawer.check { view, _ ->
+                        assertEquals("Drawer should follow the reversal at either edge", expected.toDouble(), screenX(view).toDouble(), 4.0)
+                    }
+                }
+                SystemClock.sleep(320)
+            }
+            checkReverse(16, fullTravel, -reversal, -reversal)
+            checkReverse(16 + fullTravel, -fullTravel, reversal, -drawerWidth + reversal)
             drag(middle, (edge[0]*0.6).toInt(), 0, 45)
             awaitDescription("Second project")
             SystemClock.sleep(300)
-            drawer.check { view, _ -> assertEquals(edge[0] + 4, view.width) }
+            drawer.check { view, _ -> assertEquals(drawerWidth, view.width) }
             onView(withText("＋ New chat")).perform(click())
             awaitDescription("Message Codex")
             SystemClock.sleep(300)
@@ -434,13 +459,7 @@ class ChatRenderingTest {
             awaitValue("window.lastSidebarAction", "open/a")
             onView(withContentDescription("Open navigation")).perform(click())
             onView(withContentDescription("Inbox (1)")).perform(click())
-            val closeDeadline = SystemClock.elapsedRealtime() + 3000
-            var drawerClosed = false
-            while (!drawerClosed) {
-                drawer.check { _, missing -> drawerClosed = missing != null }
-                assertTrue("The closing transition should finish", SystemClock.elapsedRealtime() < closeDeadline)
-                if (!drawerClosed) SystemClock.sleep(20)
-            }
+            waitForDrawerToClose()
             awaitDescription("Completed report, unread reply")
             onView(withContentDescription("Completed report, unread reply")).perform(click())
             awaitValue("window.lastSidebarAction", "open/inbox-only")
@@ -479,6 +498,8 @@ class ChatRenderingTest {
                     if (!rotated) SystemClock.sleep(50)
                 }
                 assertTrue("The workspace should rotate", rotated)
+                // The configuration changes before the emulator finishes rotating its input surface.
+                InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(400, 5000)
             }
             var originalOrientation = 0
             scenario.onActivity { originalOrientation = it.requestedOrientation }
@@ -495,12 +516,25 @@ class ChatRenderingTest {
                 onView(withContentDescription("Close navigation")).perform(click())
                 waitForView(withContentDescription("Open navigation"))
                 rotate(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
+                waitForDrawerToClose()
                 onView(withContentDescription("Artifacts")).check(doesNotExist())
                 onView(withContentDescription("Open navigation")).perform(click())
                 waitForView(withContentDescription("Artifacts"))
             } finally {
                 scenario.onActivity { it.requestedOrientation = originalOrientation }
             }
+        }
+    }
+
+    private fun waitForDrawerToClose() {
+        val drawer = onView(withTagValue(org.hamcrest.Matchers.equalTo<Any>("mobile-sidebar")))
+        val deadline = SystemClock.elapsedRealtime() + 3000
+        while (true) {
+            var closed = false
+            drawer.check { _, missing -> closed = missing != null }
+            if (closed) return
+            assertTrue("The closing transition should finish", SystemClock.elapsedRealtime() < deadline)
+            SystemClock.sleep(20)
         }
     }
 

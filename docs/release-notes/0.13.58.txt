@@ -1,0 +1,1 @@
+The mobile sidebar and chat move together as you swipe. Reverse direction at either edge or catch a sliding sidebar to continue dragging from that spot.
