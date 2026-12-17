@@ -2,7 +2,7 @@ import { LoadingMark } from "./BrandMark";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { FlatList, Platform, ScrollView, useWindowDimensions, View } from "react-native";
 import { Button, Field, Label, Row, Sheet, useColors } from "./ui";
-import { listenForImagePaste } from "./connection";
+import { beginDictation, listenForImagePaste } from "./connection";
 import useChatScroll from "./useChatScroll";
 import QueueTray from "./QueueTray";
 import NewChat from "./NewChat";
@@ -83,6 +83,37 @@ export default function Chat({ s, act, showPreview, request, report }) {
   }
   const scoped = (params) => ({ _thread: s.selected?.id || "", ...params });
   const chatAct = (op, p = {}) => act(op, scoped(p));
+  const dictation = useRef(null);
+  const [dictating, setDictating] = useState(false);
+  useEffect(() => {
+    setDictating(false);
+    return () => {
+      const previous = dictation.current;
+      dictation.current = null;
+      previous?.cancel();
+    };
+  }, [s.composerGeneration, s.voiceCallId, s.selected?.archived]);
+  async function dictate() {
+    if (dictation.current) { dictation.current.stop(); return; }
+    if (s.voicePhase || s.sending || s.selected?.archived) return;
+    let session;
+    try {
+      session = beginDictation(s.dictationLanguage || "");
+      dictation.current = session;
+      setDictating(true);
+      const text = await session.result;
+      if (dictation.current === session && text) {
+        await request("appendDictation", scoped({text, generation:s.composerGeneration}));
+      }
+    } catch (e) {
+      if (!session || dictation.current === session) report(e.message);
+    } finally {
+      if (dictation.current === session) {
+        dictation.current = null;
+        setDictating(false);
+      }
+    }
+  }
   const { width, fontScale } = useWindowDimensions();
   const compact = width < 600 || fontScale > 1.4;
   const modelOptions = s.models.map(m => [m.id || m.model, m.displayName || m.model || m.id]);
@@ -128,7 +159,7 @@ export default function Chat({ s, act, showPreview, request, report }) {
   );
   const submitting = useRef(false);
   const canSubmit = (text) =>
-    !attaching.current && !picking && !s.uploading && !s.sending &&
+    !dictation.current && !attaching.current && !picking && !s.uploading && !s.sending &&
     (s.canSend || s.canQueue) && (!!text.trim() || s.attachments.length > 0);
 
   async function submit(text, queue = false) {
@@ -181,12 +212,13 @@ export default function Chat({ s, act, showPreview, request, report }) {
         </Button>
         <Button quiet selected={s.voiceTranscribing}
           onPress={() => act("voiceTranscribe", {callId:s.voiceCallId, enabled:!s.voiceTranscribing})}>
-          {s.voiceTranscribing ? "Stop transcription" : "Transcribe"}
+          {s.voiceTranscribing ? "Hide captions" : "Captions"}
         </Button>
         <Button quiet onPress={() => act("voiceStop", {callId:s.voiceCallId})}>End voice</Button>
       </Row>}
       {s.voiceTranscribing && <LiveCaptions rows={s.voiceCaptions} error={s.voiceCaptionError}/>}
       {s.uploadProgress && <AttachmentProgress upload={s.uploadProgress} />}
+      {dictating && <Label variant="muted" accessibilityLiveRegion="polite" style={{paddingHorizontal:12}}>Listening…</Label>}
       <Field multiline ref={input} nativeID="chat-composer" enterKeyHint="send"
         {...(Platform.OS === "web" ? {onKeyPress:webKeyPress, rows:1} : {
           cursorColor:c.accent, selectionHandleColor:c.accent, caretHidden:false,
@@ -202,7 +234,7 @@ export default function Chat({ s, act, showPreview, request, report }) {
           {s.canSteer && <Button quiet disabled={!canSubmit(draft)} onPress={() => chatAct("send", {text:draft, steer:true})}>Steer</Button>}
           {s.canQueue && <Button quiet disabled={!canSubmit(draft)} onPress={() => submit(draft, true)}>Queue</Button>}
         </Row>}
-      <ComposerToolbar openVoice={() => M("voice")} voiceActive={!!s.voicePhase} accessAnchor={accessAnchor} modelAnchor={modelAnchor} s={s} model={modelDisplay} effort={effortLabel} picking={picking}
+      <ComposerToolbar dictate={dictate} dictating={dictating} openVoice={() => M("voice")} voiceActive={!!s.voicePhase} accessAnchor={accessAnchor} modelAnchor={modelAnchor} s={s} model={modelDisplay} effort={effortLabel} picking={picking}
         attach={() => M("attach")} options={() => M("options")} access={() => M("access")}
         submit={() => submit(draft)} sendEnabled={canSubmit(draft) && (!s.desktopDirectFollowups || s.canSend)} stop={() => chatAct("stop")}/>
     </View>

@@ -33,6 +33,7 @@ final session = ChatController();
 const soundChoices = ['chime', 'bell', 'ripple', 'marimba', 'spark'];
 String responseSound = 'chime';
 String preferredVoice = '';
+String dictationLanguage = '';
 List get liveVoices => session.capabilities['realtimeVoices'] as List? ?? const [];
 String get callVoice => liveVoices.contains(preferredVoice) ? preferredVoice : '';
 bool soundEnabled = true;
@@ -161,6 +162,7 @@ void emit() {
       'soundChoices': soundChoices,
       'responseSound': responseSound,
       'callVoice': callVoice,
+      'dictationLanguage': dictationLanguage,
       'soundEnabled': soundEnabled,
       'notificationOpenVersion': notificationOpenVersion,
       'sidebarExpanded': sidebarExpanded,
@@ -313,6 +315,12 @@ Future<Object?> execute(String operation, Json p) async {
       theme = p['value'];
       await DeviceStore.put('device', 'appearance', theme);
       emit();
+    case 'dictationLanguage':
+      final value = p['value'];
+      if (!['', 'fa-IR', 'en-US'].contains(value)) throw ArgumentError('Unknown dictation language');
+      dictationLanguage = value as String;
+      emit();
+      await DeviceStore.put('device', 'dictationLanguage', dictationLanguage);
     case 'callVoice':
       final value = p['value'];
       if (value != '' && !liveVoices.contains(value)) throw ArgumentError('Unknown live voice');
@@ -453,6 +461,12 @@ Future<Object?> execute(String operation, Json p) async {
       } finally {
         localDraftEdit = false;
       }
+    case 'appendDictation':
+      final text = (p['text'] as String).trim();
+      if (text.isEmpty || p['generation'] != s.composerGeneration || s.selected?['archived'] == true || s.sending) return null;
+      final separator = s.draft.isEmpty || RegExp(r'\s$').hasMatch(s.draft) ? '' : ' ';
+      s.composerVersion++;
+      s.updateDraft('${s.draft}$separator$text');
     case 'editMessage':
       await s.editMessage(
         entry(),
@@ -666,11 +680,13 @@ Future<void> startSession() async {
       DeviceStore.value('device', 'soundEnabled'),
       DeviceStore.value('device', 'followLive'),
       DeviceStore.value('device', 'callVoice'),
+      DeviceStore.value('device', 'dictationLanguage'),
     ]);
     if (soundChoices.contains(stored.first)) responseSound = stored.first!;
     soundEnabled = stored[1] != 'false';
     followLive = stored[2] != 'false';
     preferredVoice = stored[3] ?? '';
+    dictationLanguage = stored[4] ?? '';
   } catch (_) {
     // Use the defaults when device storage is unavailable.
   }

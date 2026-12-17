@@ -5,6 +5,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentResolver
 import android.content.Intent
+import android.content.ActivityNotFoundException
+import android.speech.RecognizerIntent
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
@@ -63,6 +65,7 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
     private var notificationTarget: ResponseAlertTarget? = null
     private var activityResumed = false
     private var voiceRequested = false
+    private var dictation: Promise? = null
     private var permissionCall: String? = null
     private var serviceCall: String? = null
     private var voiceServiceReady = false
@@ -398,6 +401,35 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
     }
 
     fun dispatch(op: String, args: String, promise: Promise) {
+        if (op == "dictate") {
+            val state = notificationState()
+            if (!activityResumed || state?.optBoolean("signedIn") != true || state.optString("voicePhase").isNotEmpty() || dictation != null) {
+                promise.reject("dictation", "Open the chat and finish the current voice session first.")
+                return
+            }
+            val language = JSONObject(args).optString("language")
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                .putExtra(RecognizerIntent.EXTRA_PROMPT, "Dictate your message")
+            if (language.isNotEmpty()) intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
+            dictation = promise
+            try {
+                startActivityForResult(intent, DICTATION_REQUEST)
+            } catch (_: ActivityNotFoundException) {
+                dictation = null
+                promise.reject("dictation", "Install or enable an Android speech recognition app to use dictation.")
+            } catch (_: SecurityException) {
+                dictation = null
+                promise.reject("dictation", "Android blocked speech recognition. Check your voice input settings.")
+            }
+            return
+        }
+        if (op == "cancelDictation") {
+            if (dictation != null) finishActivity(DICTATION_REQUEST)
+            promise.resolve(null)
+            return
+        }
         if (op == "voiceStart") {
             if (!activityResumed || web.url != engine || notificationState()?.optBoolean("signedIn") != true) {
                 promise.reject("voice", "Open the workspace to start voice."); return
@@ -614,6 +646,19 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
         return id
     }
 
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != DICTATION_REQUEST) return
+        val pending = dictation ?: return
+        dictation = null
+        val text = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
+        when (resultCode) {
+            RESULT_OK -> pending.resolve(JSONObject.quote(text))
+            RESULT_CANCELED -> pending.resolve(null)
+            else -> pending.reject("dictation", "Speech recognition could not finish. Try again.")
+        }
+    }
+
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, results)
         if (requestCode == VOICE_PERMISSION) {
@@ -656,6 +701,8 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
     }
 
     override fun onDestroy() {
+        dictation?.resolve(null)
+        dictation = null
         cancelMicrophone()
         uploadScope.cancel()
         notificationPermission?.reject("closed", "The workspace was closed.")
@@ -676,5 +723,6 @@ class ReactWorkspaceActivity : WorkspaceActivity(), DefaultHardwareBackBtnHandle
     companion object {
         private const val RESPONSE_PERMISSION = 5104
         private const val VOICE_PERMISSION = 5105
+        private const val DICTATION_REQUEST = 5106
     }
 }

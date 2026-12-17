@@ -25,6 +25,7 @@ async function answer(page, sdp) {
 
 async function run(page, button) {
   await button("Settings").click();
+  await button("فارسی").click();
   await button("Speaking voice, Provider default").click();
   await button("Preview Maple").click();
   await page.waitForFunction(() => voicePreview?.source?.buffer.duration > 0);
@@ -46,6 +47,27 @@ async function run(page, button) {
   await page.waitForFunction(() => workspaceSnapshot?.connected && workspaceSnapshot.callVoice === "maple");
   await button("New chat").click();
   const field = page.getByLabel("Message Codex");
+  await field.fill("Keep this typed draft");
+  await page.evaluate(() => {
+    window.SpeechRecognition = class {
+      start() { window.testDictation = this; }
+      stop() {
+        const result = [{transcript:"سلام دنیا"}];
+        result.isFinal = true;
+        this.onresult({results:[result]});
+        this.onend();
+      }
+      abort() { this.onend(); }
+    };
+  });
+  await button("Dictate message").click();
+  await page.getByText("Listening…").waitFor();
+  assert.equal(await page.evaluate(() => testDictation.lang), "fa-IR");
+  assert.equal(await button("Live voice").isDisabled(), true);
+  await button("Finish dictation").click();
+  await page.waitForFunction(() => workspaceSnapshot.draft === "Keep this typed draft سلام دنیا");
+  await page.waitForFunction(() => document.querySelector('[aria-label="Message Codex"]')?.value === "Keep this typed draft سلام دنیا");
+  assert.equal(await page.evaluate(() => workspaceCall), null);
   await field.fill("Keep this typed draft");
   await page.evaluate(() => {
     const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
@@ -77,7 +99,7 @@ async function run(page, button) {
   async function fragment(type, text) {
     await page.evaluate(({type,text}) => captionChannel.send(JSON.stringify({type, item:{text}})), {type,text});
   }
-  await button("Transcribe").click();
+  await button("Captions").click();
   await page.getByText("Waiting for speech…").waitFor();
   await fragment("output_transcript.added", "سلام");
   await fragment("output_transcript.added", "، بفرمایید");
@@ -94,11 +116,11 @@ async function run(page, button) {
   await fragment("input_transcript.added", "صدای من");
   await page.getByText("صدای من", {exact:true}).waitFor();
   assert.deepEqual(await page.evaluate(() => workspaceSnapshot.voiceCaptions.map(({speaker}) => speaker)), ["Codex", "You"]);
-  await button("Stop transcription").click();
+  await button("Hide captions").click();
   await fragment("input_transcript.added", "hidden fragment");
   await page.waitForFunction(async () => [...(await originalPeer.getStats()).values()]
     .some(s => s.type === "data-channel" && s.label === "oai-events" && s.messagesReceived >= 4));
-  await button("Transcribe").click();
+  await button("Captions").click();
   assert.equal(await page.getByText(/hidden fragment/).count(), 0);
   await button("End voice").click();
   await page.waitForFunction(() => !workspaceCall && voiceTrack.readyState === "ended");

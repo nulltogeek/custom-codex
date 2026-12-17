@@ -1,0 +1,1 @@
+Tap the microphone to dictate an editable message, the waveform for a live conversation, or the up arrow to send. Choose your dictation language in Settings.

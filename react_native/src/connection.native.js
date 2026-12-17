@@ -16,3 +16,9 @@ export function copy(text) {
 
 // The Android composer receives clipboard and keyboard images through ViewCompat.
 export function listenForImagePaste() {}
+
+export function beginDictation(language) {
+  const result = dispatch("dictate", {language});
+  const cancel = () => { dispatch("cancelDictation").catch(() => {}); };
+  return {result, stop:cancel, cancel};
+}

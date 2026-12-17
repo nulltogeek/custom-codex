@@ -74,6 +74,11 @@ class ChatRenderingTest {
                     return window.testCaptionChannel = createChannel.apply(this, args);
                 };
                 window.codexDispatch = async (op, p) => {
+                    if (op === "appendDictation") {
+                        receiveWorkspaceState(JSON.stringify({...workspaceSnapshot, draft:p.text,
+                            composerVersion:workspaceSnapshot.composerVersion + 1}));
+                        return;
+                    }
                     if (op === "voicePrepare") return "voice";
                     if (op === "voiceHangup") return;
                     if (op !== "voiceOffer") return dispatch(op, p);
@@ -84,8 +89,8 @@ class ChatRenderingTest {
                     return new Promise(() => {});
                 };
             })()""")
-            fun clickWhenVisible(text: String) {
-                val view = onView(withText(text))
+            fun clickWhenVisible(text: String, icon: Boolean = false) {
+                val view = onView(if (icon) withContentDescription(text) else withText(text))
                 val until = SystemClock.elapsedRealtime() + 5000
                 while (true) {
                     try { view.check(matches(isDisplayed())); break }
@@ -96,12 +101,20 @@ class ChatRenderingTest {
                 }
                 view.perform(click())
             }
-            clickWhenVisible("Voice")
+            val result = android.app.Instrumentation.ActivityResult(android.app.Activity.RESULT_OK,
+                android.content.Intent().putStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS, arrayListOf("پیام آزمایشی")))
+            val recognizer = instrumentation.addMonitor(android.content.IntentFilter(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH), result, true)
+            try {
+                clickWhenVisible("Dictate message", icon = true)
+                awaitCondition("workspaceSnapshot.draft === 'پیام آزمایشی' && !workspaceCall")
+                assertEquals(1, recognizer.hits)
+            } finally { instrumentation.removeMonitor(recognizer) }
+            clickWhenVisible("Live voice", icon = true)
             clickWhenVisible("Start voice call")
             awaitCondition("Boolean(workspaceCall?.audio.srcObject && !workspaceCall.audio.paused)")
             clickWhenVisible("Mute")
             awaitCondition("workspaceCall.stream.getAudioTracks()[0].enabled === false")
-            clickWhenVisible("Transcribe")
+            clickWhenVisible("Captions")
             awaitCondition("workspaceSnapshot.voiceTranscribing === true")
             evaluate("""testCaptionChannel.dispatchEvent(new MessageEvent("message", {data:JSON.stringify({
                 type:"output_transcript.added", item:{text:"پاسخ زنده"}

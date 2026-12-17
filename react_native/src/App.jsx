@@ -478,6 +478,12 @@ function Workspace({ s, request, act, report }) {
               </Row>
             </Card>
             <ChatDefaults s={s} act={act} />
+            <Card>
+              <Label variant="heading">Dictation language</Label>
+              <Row>{[["", "Device language"], ["fa-IR", "فارسی"], ["en-US", "English"]].map(([value,label]) =>
+                <Button key={value} selected={(s.dictationLanguage || "") === value}
+                  onPress={() => act("dictationLanguage", {value})}>{label}</Button>)}</Row>
+            </Card>
             {!!s.capabilities.realtimeVoices?.length && <LiveVoiceSettings s={s} act={act} />}
             <Card>
               <Label variant="heading">Appearance</Label>

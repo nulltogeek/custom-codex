@@ -11,7 +11,7 @@ function Icon({ name, color, size = 20 }) {
 
 
 
-export function ComposerToolbar({ openVoice, voiceActive, accessAnchor, modelAnchor, s, model, effort, attach, picking, options, access, submit, stop, sendEnabled }) {
+export function ComposerToolbar({ dictate, dictating, openVoice, voiceActive, accessAnchor, modelAnchor, s, model, effort, attach, picking, options, access, submit, stop, sendEnabled }) {
   const c = useColors();
   const policy = accessChoices[s.access]?.[0] || s.access || accessChoices.host[0];
   const policyColor = s.access === "full" ? (c.dark ? "#ff954f" : "#9e4109") : c.muted;
@@ -19,6 +19,7 @@ export function ComposerToolbar({ openVoice, voiceActive, accessAnchor, modelAnc
   const action = canStop ? "Stop" : "Send";
   const busy = canStop ? s.stopping : s.sending;
   const disabled = canStop ? s.stopping || !s.connected : !sendEnabled;
+  const voiceDisabled = dictating || !s.canSend || s.active || !!s.queue.length;
   const hit = { minHeight:44, alignItems:"center", justifyContent:"center", borderRadius:14 };
   const highlight = ({ pressed, hovered }) => pressed || hovered ? c.border : "transparent";
   return <View style={{flexDirection:"row", alignItems:"center"}}>
@@ -41,10 +42,18 @@ export function ComposerToolbar({ openVoice, voiceActive, accessAnchor, modelAnc
         <View style={{width:5,height:5,marginHorizontal:3,marginTop:-2,borderRightWidth:1,borderBottomWidth:1,borderColor:c.muted,transform:[{rotate:"45deg"}]}}/>
       </Pressable>
     </View>
+    {!voiceActive && <Pressable accessibilityRole="button" accessibilityLabel={dictating ? "Finish dictation" : "Dictate message"}
+      accessibilityState={{disabled:s.sending, selected:dictating}} disabled={s.sending} onPress={dictate}
+      style={state => [hit,{width:44,backgroundColor:highlight(state)}]}>
+      {dictating ? <View style={{width:13,height:13,borderRadius:3,backgroundColor:c.accent}}/> :
+        <Icon name="mic" size={22} color={c.ink}/>}
+    </Pressable>}
     {s.capabilities?.realtimeVoice && !voiceActive && <Pressable accessibilityRole="button" accessibilityLabel="Live voice"
-      disabled={!s.canSend || s.active || !!s.queue.length} onPress={openVoice}
-      style={state => [hit,{minWidth:44,opacity:s.canSend && !s.active ? 1 : 0.45,backgroundColor:highlight(state)}]}>
-      <Label style={{fontSize:13}}>Voice</Label>
+      disabled={voiceDisabled} accessibilityState={{disabled:!!voiceDisabled}} onPress={openVoice}
+      style={({pressed}) => [hit,{width:44,opacity:voiceDisabled ? 0.45 : pressed ? 0.7 : 1}]}>
+      <View style={{width:30,height:30,borderRadius:15,alignItems:"center",justifyContent:"center",backgroundColor:c.accent}}>
+        <Icon name="wave" size={19} color={c.onAccent}/>
+      </View>
     </Pressable>}
     <Pressable accessibilityRole="button" accessibilityLabel={action} accessibilityState={{disabled:!!disabled,busy:!!busy}}
       disabled={disabled} onPress={canStop ? stop : submit} style={({pressed}) => [hit,{width:44,opacity:disabled && !busy ? 0.45 : pressed ? 0.7 : 1}]}>
