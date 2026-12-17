@@ -69,6 +69,10 @@ class ChatRenderingTest {
                 receiveWorkspaceState(JSON.stringify({...workspaceSnapshot, signedIn:true, connected:true,
                     accountId:"fixture", username:"Fixture", selected:{id:"voice",title:"Voice chat"}, capabilities:{realtimeVoice:true}, canSend:true}));
                 const dispatch = window.codexDispatch;
+                const createChannel = RTCPeerConnection.prototype.createDataChannel;
+                RTCPeerConnection.prototype.createDataChannel = function(...args) {
+                    return window.testCaptionChannel = createChannel.apply(this, args);
+                };
                 window.codexDispatch = async (op, p) => {
                     if (op === "voicePrepare") return "voice";
                     if (op === "voiceHangup") return;
@@ -97,6 +101,13 @@ class ChatRenderingTest {
             awaitCondition("Boolean(workspaceCall?.audio.srcObject && !workspaceCall.audio.paused)")
             clickWhenVisible("Mute")
             awaitCondition("workspaceCall.stream.getAudioTracks()[0].enabled === false")
+            clickWhenVisible("Transcribe")
+            awaitCondition("workspaceSnapshot.voiceTranscribing === true")
+            evaluate("""testCaptionChannel.dispatchEvent(new MessageEvent("message", {data:JSON.stringify({
+                type:"output_transcript.added", item:{text:"پاسخ زنده"}
+            })}))""")
+            awaitCondition("workspaceSnapshot.voiceCaptions[0]?.text === 'پاسخ زنده'")
+            onView(withText("پاسخ زنده")).check(matches(isDisplayed()))
             clickWhenVisible("Unmute")
             awaitCondition("workspaceCall.stream.getAudioTracks()[0].enabled === true")
 

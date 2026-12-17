@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 async function answer(page, sdp) {
   return page.evaluate(async offer => {
     const peer = window.fixturePeer = new RTCPeerConnection();
+    peer.ondatachannel = ({channel}) => { window.captionChannel = channel; };
     // Two full ICE agents on loopback exchange local candidates. The production
     // provider supplies reachable media candidates in its SDP answer.
     await peer.setRemoteDescription({type:"offer", sdp:offer});
@@ -72,6 +73,16 @@ async function run(page, button) {
   });
   await button("Mute microphone").click();
   await page.waitForFunction(() => !voiceTrack.enabled && workspaceCall.muted);
+  await page.waitForFunction(() => window.captionChannel?.readyState === "open");
+  async function fragment(type, text) {
+    await page.evaluate(({type,text}) => captionChannel.send(JSON.stringify({type, item:{text}})), {type,text});
+  }
+  await button("Transcribe").click();
+  await page.getByText("Waiting for speech…").waitFor();
+  await fragment("output_transcript.added", "سلام");
+  await fragment("output_transcript.added", "، بفرمایید");
+  await page.getByText("سلام، بفرمایید", {exact:true}).waitFor();
+  assert.equal(await page.evaluate(() => voiceTrack.enabled), false);
   const received = () => page.evaluate(async () =>
     [...(await originalPeer.getStats()).values()].find(s => s.type === "inbound-rtp").packetsReceived);
   await page.waitForFunction(async previous => originalPeer.connectionState === "connected" &&
@@ -80,8 +91,18 @@ async function run(page, button) {
   assert.equal(await page.evaluate(() => voiceTrack.enabled), false);
   await button("Unmute microphone").click();
   await page.waitForFunction(() => voiceTrack.enabled && workspaceCall.peer === originalPeer);
+  await fragment("input_transcript.added", "صدای من");
+  await page.getByText("صدای من", {exact:true}).waitFor();
+  assert.deepEqual(await page.evaluate(() => workspaceSnapshot.voiceCaptions.map(({speaker}) => speaker)), ["Codex", "You"]);
+  await button("Stop transcription").click();
+  await fragment("input_transcript.added", "hidden fragment");
+  await page.waitForFunction(async () => [...(await originalPeer.getStats()).values()]
+    .some(s => s.type === "data-channel" && s.label === "oai-events" && s.messagesReceived >= 4));
+  await button("Transcribe").click();
+  assert.equal(await page.getByText(/hidden fragment/).count(), 0);
   await button("End voice").click();
   await page.waitForFunction(() => !workspaceCall && voiceTrack.readyState === "ended");
+  assert.equal(await page.evaluate(() => workspaceSnapshot.voiceCaptions.length), 0);
   // Hanging up while the browser is still prompting must release a late grant.
   await page.evaluate(() => {
     const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);

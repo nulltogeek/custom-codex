@@ -18,6 +18,7 @@ window.endWorkspaceVoice = function endWorkspaceVoice(reason = "") {
   call.microphoneReady?.();
   clearTimeout(call.timeout);
   clearTimeout(call.disconnect);
+  clearTimeout(call.captionTimer);
   call.stream?.getTracks().forEach(track => track.stop());
   call.peer?.close();
   call.audio.pause();
@@ -35,6 +36,44 @@ function setWorkspaceVoiceMuted({callId, muted}) {
   call.stream?.getAudioTracks().forEach(track => { track.enabled = !muted; });
   voiceStateChanged();
 }
+function setWorkspaceTranscribing({callId, enabled}) {
+  const call = workspaceCall;
+  if (!call || call.id !== callId || typeof enabled !== "boolean" || call.transcribing === enabled) return;
+  call.transcribing = enabled;
+  call.newCaption = true;
+  voiceStateChanged();
+}
+function listenForVoiceCaptions(call, channel) {
+  channel.onclose = channel.onerror = () => {
+    if (workspaceCall !== call) return;
+    call.captionError = "Live transcription is unavailable for this call.";
+    voiceStateChanged();
+  };
+  channel.onmessage = ({data}) => {
+    if (workspaceCall !== call || !call.transcribing || typeof data !== "string") return;
+    let event;
+    try { event = JSON.parse(data); } catch { return; }
+    if (event?.type === "turn.done") { call.newCaption = true; return; }
+    const speaker = event?.type === "input_transcript.added" ? "You" :
+      event?.type === "output_transcript.added" ? "Codex" : null;
+    const text = event?.item?.text;
+    if (!speaker || typeof text !== "string" || !text) return;
+    // V3 emits word fragments, including their spaces. Keep a bounded live view on the phone.
+    const rows = call.captions.slice();
+    const last = rows[rows.length - 1];
+    if (!call.newCaption && last?.speaker === speaker && last.text.length + text.length <= 2048) {
+      rows[rows.length - 1] = {...last, text:last.text + text};
+    } else {
+      rows.push({id:++call.captionId, speaker, text:text.slice(-2048)});
+    }
+    call.newCaption = false;
+    call.captions = rows.slice(-24);
+    if (!call.captionTimer) call.captionTimer = setTimeout(() => {
+      call.captionTimer = null;
+      if (workspaceCall === call) voiceStateChanged();
+    }, 120);
+  };
+}
 window.workspaceVoiceClosed = raw => {
   const frame = JSON.parse(raw);
   if (workspaceCall?.id === frame.callId) window.endWorkspaceVoice(frame.error);
@@ -51,7 +90,8 @@ window.startWorkspaceVoice = async params => {
     throw Error("Use a browser or Android WebView with microphone and WebRTC support.");
   }
   const call = {id:Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2,"0")).join(""),
-    account:params._account, generation:params.generation, audio:new Audio(), phase:"Connecting voice…", muted:false};
+    account:params._account, generation:params.generation, audio:new Audio(), phase:"Connecting voice…", muted:false,
+    transcribing:false, captions:[], captionId:0};
   stopVoicePreview();
   workspaceCall = call;
   voiceNotice = "";
@@ -99,7 +139,7 @@ window.startWorkspaceVoice = async params => {
         window.endWorkspaceVoice("Voice connection lost.");
       }
     };
-    peer.createDataChannel("oai-events"); // V3 negotiates audio and the realtime event channel together.
+    listenForVoiceCaptions(call, peer.createDataChannel("oai-events"));
     await peer.setLocalDescription(await peer.createOffer());
     if (workspaceCall !== call) return;
     const threadId = await window.codexDispatch("voicePrepare", params);

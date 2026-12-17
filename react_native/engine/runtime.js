@@ -58,6 +58,9 @@ function publishWorkspaceState() {
   workspaceSnapshot.voicePhase = call?.phase || "";
   workspaceSnapshot.voiceCallId = call?.id || "";
   workspaceSnapshot.voiceMuted = call?.muted === true;
+  workspaceSnapshot.voiceTranscribing = call?.transcribing === true;
+  workspaceSnapshot.voiceCaptions = call?.transcribing ? call.captions : [];
+  workspaceSnapshot.voiceCaptionError = call?.captionError || "";
   workspaceSnapshot.voiceNotice = typeof voiceNotice !== "undefined" ? voiceNotice : "";
   workspaceSnapshot.voicePreview = voicePreview?.id ?? null;
   workspaceSnapshot.voicePreviewError = voicePreviewError;
@@ -279,6 +282,7 @@ window.codexDispatch = async (op, params = {}) => {
     return;
   }
   if (op === "voiceMute") return setWorkspaceVoiceMuted(params);
+  if (op === "voiceTranscribe") return setWorkspaceTranscribing(params);
   if (op === "voiceMicrophoneReady") {
     if (workspaceCall?.id === params.callId) workspaceCall.microphoneReady?.(params.error);
     return;

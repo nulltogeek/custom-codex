@@ -1,0 +1,1 @@
+Tap Transcribe beside Mute during a live voice call to see your words and the spoken replies from Codex as captions.
