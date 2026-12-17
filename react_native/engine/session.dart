@@ -488,6 +488,8 @@ Future<Object?> execute(String operation, Json p) async {
       s.chooseMode(p['value']);
     case 'chatDefault':
       await s.setChatDefault(p['field'], p['value']);
+    case 'refreshModels':
+      await s.refreshModels();
     case 'model':
       s.chooseModel(p['value']);
     case 'effort':

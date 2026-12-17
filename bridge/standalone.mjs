@@ -11,7 +11,7 @@ import { Broker, HUMAN_REQUESTS } from './broker.mjs';
 import { createHost } from './host.mjs';
 import { createUserAuthentication } from './users.mjs';
 import { ReplyInbox } from './reply-inbox.mjs';
-import { realtimeProviderArgs } from './provider-gateway.mjs';
+import { createProviderModelReader, realtimeProviderArgs, selectedProvider } from './provider-gateway.mjs';
 import { createTenantPool } from './tenants.mjs';
 const execute = promisify(execFile);
 
@@ -174,7 +174,9 @@ export async function startStandalone({
       backendVersion = stdout.match(/\b\d+\.\d+\.\d+[a-zA-Z0-9.-]*/)?.[0] ?? 'unknown';
     } catch { throw Error('Configured Codex binary is unavailable; check CODEX_REAL_CLI_PATH'); }
   }
-  let pool, host;
+  let pool, host, readProviderModels;
+  try { readProviderModels = createProviderModelReader(selectedProvider(codexHome)); }
+  catch { /* Native account sign-in uses the runtime catalogue directly. */ }
   const authentication = createUserAuthentication({ accountFile, initialLoginFile, username, usersFile, browserOrigin,
     onUserDisabled: id => { void pool?.stop(id); }, onUserDeleted: id => pool?.retire(id) });
   const runtime = await startRuntime({ backendPath, backendArgs: [...backendArgs, ...realtimeProviderArgs(codexHome)], codexHome, cwd, backendVersion, startupTimeoutMs,
@@ -184,7 +186,7 @@ export async function startStandalone({
     startRuntime, ...tenantOptions });
   host = createHost({ ...runtime, authentication, port, bindAddress, resolveRuntime: async session => {
     if (!session?.user) throw Object.assign(Error('Authentication required'), { status: 401 });
-    return session.user.id === 'owner' ? { ...runtime,
+    return session.user.id === 'owner' ? { ...runtime, readProviderModels,
       uploadDirectory: process.env.CODEX_UPLOAD_DIRECTORY ?? join(dirname(accountFile), 'uploads') } : pool.get(session.user);
   } });
   const close = async () => { host.close(); await pool.close(); return runtime.close(); };

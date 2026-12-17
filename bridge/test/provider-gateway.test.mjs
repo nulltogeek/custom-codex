@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createProviderGateway, selectedProvider, realtimeProviderArgs } from '../provider-gateway.mjs';
+import { createProviderGateway, createProviderModelReader, selectedProvider, realtimeProviderArgs } from '../provider-gateway.mjs';
 import { createTenantPool } from '../tenants.mjs';
 import { protocolFrames } from '../standalone.mjs';
 import { once } from 'node:events';
@@ -19,6 +19,26 @@ test('selected provider imports only model URL/settings and keeps server credent
     '-c', 'experimental_realtime_ws_base_url="https://provider.example/v1"',
     '-c', 'experimental_realtime_webrtc_call_base_url="https://provider.example/v1"',
   ]);
+});
+
+test('provider discovery shares requests and exposes visible model IDs and reasoning options', async () => {
+  let requests = 0;
+  const read = createProviderModelReader({baseUrl:'https://provider.example/codex',apiKey:'fixture'}, async (url, options) => {
+    requests++;
+    assert.equal(url, 'https://provider.example/codex/models');
+    assert.equal(options.headers.Authorization, 'Bearer fixture');
+    assert.equal(options.redirect, 'error');
+    return Response.json({models:[
+      {slug:'new-model',visibility:'list',display_name:'New model',default_reasoning_level:'high',
+        supported_reasoning_levels:[{effort:'high', description:'High'}], base_instructions:'internal'},
+      {slug:'hidden',visibility:'hide'},
+    ]});
+  });
+  const [a,b] = await Promise.all([read(), read()]);
+  assert.deepEqual(a, [{id:'new-model',model:'new-model',displayName:'New model',defaultReasoningEffort:'high',
+    supportedReasoningEfforts:[{reasoningEffort:'high',description:'High'}]}]);
+  assert.deepEqual(b, await read());
+  assert.equal(requests, 1);
 });
 
 test('gateway requires per-runtime credentials, limits paths/concurrency, streams replies and revokes access', async () => {

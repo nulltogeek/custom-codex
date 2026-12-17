@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync, renameSync, lstatSync, existsSync } from 'nod
 import { dirname, join, resolve, relative, isAbsolute } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { createProviderGateway, selectedProvider } from './provider-gateway.mjs';
+import { createProviderGateway, createProviderModelReader, selectedProvider } from './provider-gateway.mjs';
 
 const execute = promisify(execFile);
 const failure = message => Object.assign(Error(message), { status: 503 });
@@ -37,6 +37,7 @@ export function createTenantPool({ directory: root, ownerHome, backendPath, back
       directory(root);
       const settings = providerSettings ?? selectedProvider(ownerHome);
       gateway = await createProviderGateway({ settings, socketPath: join(root, '.provider-' + randomBytes(8).toString('hex') + '.sock') });
+      gateway.readProviderModels = createProviderModelReader(settings);
       return gateway;
     })().catch(error => { gatewayStarting = null; throw error; });
     return gatewayStarting;
@@ -85,7 +86,7 @@ export function createTenantPool({ directory: root, ownerHome, backendPath, back
       throw failure('The private workspace could not start. Ask the administrator to check Docker and the configured runtime image.'); }
     const stop = runtime.close;
     runtime.close = async () => { shared.revoke(user.id); await execute(dockerPath, ['stop', '--time', '5', name], { timeout: 10000 }).catch(() => {}); return stop(); };
-    return { ...runtime, workspaceRoot, uploadDirectory,
+    return { ...runtime, workspaceRoot, uploadDirectory, readProviderModels: shared.readProviderModels,
       // These reads happen inside the container, so user-created symlinks cannot target host history.
       readHistory: (archived, cursor, searchTerm) => runtime.call('thread/list', { archived, cursor, searchTerm, limit: 50,
         sourceKinds: ['cli', 'vscode', 'exec', 'appServer', 'subAgent', 'unknown'] }),

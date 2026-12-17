@@ -1,0 +1,1 @@
+Diagonal sidebar swipes preserve your reading position in Android chats. The model picker and new-chat defaults now discover visible models and reasoning levels from your configured Codex provider.

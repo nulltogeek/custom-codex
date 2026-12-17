@@ -274,6 +274,11 @@ export function createHost({ broker, token, authentication, port = 8787, bindAdd
     const url = new URL(req.url, 'http://127.0.0.1');
     if (url.pathname === '/v1/attachments/image') return serveUploadImage(url, res, uploadDirectory, reply);
     if (url.pathname === '/v1/app-update' || url.pathname.startsWith('/v1/app-update/')) return serveAppUpdate(url, res, updateDirectory, reply);
+    if (url.pathname === '/v1/provider-models' && context.readProviderModels) {
+      const data = await context.readProviderModels();
+      if (!authorized(req)) return reply(401, { error: 'Authentication required' });
+      return reply(200, {data});
+    }
     if (url.pathname === '/v1/response-completions') {
       if (!broker.inbox) return reply(404, { error: 'Response monitoring is unavailable' });
       const cursor = url.searchParams.get('after');
@@ -298,7 +303,7 @@ export function createHost({ broker, token, authentication, port = 8787, bindAdd
       if (!authorized(req)) return reply(401, { error: 'Authentication required' });
       return reply(200, { name: hostname(), backendPid, backendVersion,
         user: session?.user, bridgeVersion: '2', runtimeMode, codexHome, configFile: join(codexHome, 'config.toml'), ready: broker.ready, epoch: broker.epoch,
-        capabilities: { ...context.capabilities, realtimeVoice: Boolean(broker.voice), realtimeVoices, clientMessageReceipts: runtimeMode === 'desktop-companion', inPlaceMessageEdits: runtimeMode === 'standalone', chatFiles: ['standalone','desktop-companion'].includes(runtimeMode), projectFiles: ['standalone','desktop-companion'].includes(runtimeMode), userManagement: runtimeMode !== 'desktop-companion' && session?.user?.role === 'admin', userDeletion: runtimeMode !== 'desktop-companion' && session?.user?.role === 'admin' && typeof authentication?.deleteUser === 'function', registration: Boolean(authentication?.signupEnabled), workspaceRoot: context.workspaceRoot ?? null, passwordChange: Boolean(authentication?.canChangePassword), attachments: true, appUpdates: true, maxUploadBytes: MAX_BUFFERED_UPLOAD, maxStreamingUploadBytes: MAX_UPLOAD, mobileModes: runtimeMode === 'desktop-companion' ? ['codex'] : ['codex', 'chat'], accessModes: runtimeMode === 'desktop-companion' ? ['host'] : context.workspaceRoot ? ['host', 'ask', 'auto-review', 'read-only'] : ['host', 'ask', 'auto-review', 'read-only', 'full'] },
+        capabilities: { ...context.capabilities, providerModels: Boolean(context.readProviderModels), realtimeVoice: Boolean(broker.voice), realtimeVoices, clientMessageReceipts: runtimeMode === 'desktop-companion', inPlaceMessageEdits: runtimeMode === 'standalone', chatFiles: ['standalone','desktop-companion'].includes(runtimeMode), projectFiles: ['standalone','desktop-companion'].includes(runtimeMode), userManagement: runtimeMode !== 'desktop-companion' && session?.user?.role === 'admin', userDeletion: runtimeMode !== 'desktop-companion' && session?.user?.role === 'admin' && typeof authentication?.deleteUser === 'function', registration: Boolean(authentication?.signupEnabled), workspaceRoot: context.workspaceRoot ?? null, passwordChange: Boolean(authentication?.canChangePassword), attachments: true, appUpdates: true, maxUploadBytes: MAX_BUFFERED_UPLOAD, maxStreamingUploadBytes: MAX_UPLOAD, mobileModes: runtimeMode === 'desktop-companion' ? ['codex'] : ['codex', 'chat'], accessModes: runtimeMode === 'desktop-companion' ? ['host'] : context.workspaceRoot ? ['host', 'ask', 'auto-review', 'read-only'] : ['host', 'ask', 'auto-review', 'read-only', 'full'] },
         initialization: { resultReceived: Boolean(broker.initResult), notificationReceived: broker.desktopNotificationSeen, errorCode: broker.initializationError } });
     }
     if (req.url === '/v1/projects') {

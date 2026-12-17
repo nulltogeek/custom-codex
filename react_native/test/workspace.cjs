@@ -41,6 +41,7 @@ const assert = require("node:assert/strict");
   let releaseLogin, releaseRead;
   const loginGate = new Promise(resolve => { releaseLogin = resolve; });
   const readGate = new Promise(resolve => { releaseRead = resolve; });
+  let providerModels = [];
   let advertised = require("../package.json").version;
   const historyCode = "Hi from **Codex**\n\n```jsx\nconst greeting = 'hello';\n```\n\n```\ndef greet(name):\n    return name\n```" +
     "\n\n| Expression | How to use it |\n| :--- | :---: |\n| **self-reliance** · vocabulary | Preparing their own meals can help teenagers develop self-reliance. |\n| **manage a budget** | A `budget` example with an escaped \\| pipe. |";
@@ -117,12 +118,13 @@ const assert = require("node:assert/strict");
         return response({
           user: { id: "1", username: "reader" },
           capabilities: {
-            projectFiles: true, realtimeVoice: voiceTest, realtimeVoices: voiceTest ? ["cove", "maple"] : [],
+            providerModels: true, projectFiles: true, realtimeVoice: voiceTest, realtimeVoices: voiceTest ? ["cove", "maple"] : [],
             inPlaceMessageEdits: true,
             ...(activeDesktopQuestion && {desktopDirectFollowups:true, clientMessageReceipts:true}),
             accessModes: ["host", "ask", "auto-review", "read-only"],
           },
         });
+      if (p === "/v1/provider-models") return response({data:providerModels});
       if (p === "/v1/projects")
         return response({
           projects: [
@@ -642,7 +644,9 @@ const assert = require("node:assert/strict");
       await button(after).click();
       await button(title + " default, " + after).waitFor();
     }
-    await setDefault("Model", "Server default", "Test model");
+    providerModels = [{id:"new-astra", displayName:"New Astra", supportedReasoningEfforts:[{reasoningEffort:"high"}]}];
+    await setDefault("Model", "Server default", "New Astra");
+    await setDefault("Model", "New Astra", "Test model");
     await setDefault("Reasoning", "Model default", "High");
     await setDefault("Model", "Test model", "Other model");
     await button("Reasoning default, Model default").waitFor();
@@ -776,6 +780,7 @@ const assert = require("node:assert/strict");
     const slider = page.getByRole("slider", {name:"Reasoning effort",exact:true});
     const selectedOptions = button("Options").filter({hasText:"Test model"}).filter({hasText:"High"});
     await page.getByRole("button", {name: /^Model, /}).click();
+    await button("New Astra").waitFor();
     await button("Test model").click();
     await button("Reset reasoning effort").click();
     await page.waitForFunction(() => workspaceSnapshot.effort === "");

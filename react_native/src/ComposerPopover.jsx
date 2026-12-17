@@ -71,10 +71,23 @@ export function Choice({ label, detail, selected, disabled, onPress, color }) {
   </Pressable>;
 }
 
+export function useModelRefresh(visible, act) {
+  const latest = useRef(act);
+  latest.current = act;
+  useEffect(() => {
+    if (!visible) return;
+    const refresh = () => latest.current("refreshModels");
+    refresh();
+    const timer = setInterval(refresh, 60000);
+    return () => clearInterval(timer);
+  }, [visible]);
+}
+
 export function ComposerPopover({ initial, anchor, s, models, modelDisplay, apply, close }) {
   const c = useColors(), screen = useWindowDimensions();
   const [section, show] = useState(initial), [help, setHelp] = useState(false);
   const [point, setPoint] = useState(null), [viewport, setViewport] = useState(screen);
+  useModelRefresh(section === "model", apply);
   const measure = useCallback(() => anchor.current?.measureInWindow((x,y,width,height) => {
     if (width > 0) setPoint({x,y,width,height});
   }), [anchor]);

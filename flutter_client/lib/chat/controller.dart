@@ -612,13 +612,51 @@ class ChatController extends ChangeNotifier {
 
   void reconnect() => unawaited(_connect());
 
-  Future<void> _loadModels(RpcConnection rpc, int connection) async {
+  Future<void>? _modelRequest;
+  int _modelConnection = -1;
+
+  Future<void> refreshModels() async {
+    final rpc = _rpc;
+    if (rpc != null && connected) await _loadModels(rpc, _connection);
+  }
+
+  Future<void> _loadModels(RpcConnection rpc, int connection) {
+    if (_modelConnection == connection && _modelRequest != null) return _modelRequest!;
+    _modelConnection = connection;
+    return _modelRequest = _readModels(rpc, connection).whenComplete(() {
+      if (_modelConnection == connection) _modelRequest = null;
+    });
+  }
+
+  Future<void> _readModels(RpcConnection rpc, int connection) async {
     try {
-      final response = await rpc.call('model/list', {'limit': 100});
-      if (_connection != connection) return;
-      models = rows(
-        response['data'],
-      ).where((model) => model['hidden'] != true).toList();
+      var found = <String, Json>{};
+      final seen = <String>{};
+      String cursor = '';
+      do {
+        final response = await rpc.call('model/list', {'limit': 100, if (cursor.isNotEmpty) 'cursor': cursor});
+        if (_connection != connection) return;
+        for (final model in rows(response['data'])) {
+          final id = str(model['id'] ?? model['model']);
+          if (id.isNotEmpty && model['hidden'] != true) found[id] = model;
+        }
+        cursor = str(response['nextCursor']);
+      } while (cursor.isNotEmpty && seen.add(cursor));
+      if (capabilities['providerModels'] == true) {
+        try {
+          final response = await bridge.json('GET', '/v1/provider-models');
+          final advertised = <String, Json>{};
+          for (final model in rows(response['data'])) {
+            final id = str(model['id']);
+            if (id.isNotEmpty) advertised[id] = {...?found.remove(id), ...model};
+          }
+          found = {...advertised, ...found};
+        } catch (_) {
+          if (models.isNotEmpty) return; // Keep the last complete catalogue.
+        }
+        if (_connection != connection) return;
+      }
+      models = found.values.toList();
       if (selected == null) _applyDraftOptions();
       _change();
     } catch (_) {

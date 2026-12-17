@@ -35,7 +35,7 @@ import Sidebar from "./Sidebar";
 import WorkspaceDrawer from "./WorkspaceDrawer";
 import SidebarChatStatus, { chatStatusLabel } from "./SidebarChatStatus";
 import Chat from "./Chat";
-import { accessChoices, Choice } from "./ComposerPopover";
+import { accessChoices, Choice, useModelRefresh } from "./ComposerPopover";
 import Files from "./Files";
 import ApkDownload from "./ApkDownload";
 import ResponseNotificationSettings from "./ResponseNotificationSettings";
@@ -43,6 +43,7 @@ import previewVoices from "./previewVoices.json";
 
 function ChatDefaults({ s, act }) {
   const [field, setField] = useState(null);
+  useModelRefresh(field === "model", act);
   const defaults = s.chatDefaults || { model:"", effort:"", access:"host" };
   const titles = { model:"Model", effort:"Reasoning", access:"Access" };
   const options = {

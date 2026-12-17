@@ -57,6 +57,40 @@ export function selectedProvider(codexHome, environment = process.env) {
     model: root.model ?? 'gpt-5.4', effort: root.model_reasoning_effort ?? 'medium' };
 }
 
+// The Codex provider catalogue includes reasoning levels and visibility. Generic
+// /v1/models responses can also contain image, audio and embedding models.
+export function createProviderModelReader(settings, fetchModels = fetch) {
+  let models = [], expires = 0, pending;
+  async function refresh() {
+    try {
+      const response = await fetchModels(settings.baseUrl.replace(/\/$/, '') + '/models', {
+        headers: {Authorization: 'Bearer ' + settings.apiKey, Accept: 'application/json'},
+        redirect: 'error', signal: AbortSignal.timeout(5000),
+      });
+      if (!response.ok) { await response.body?.cancel(); throw Error('Model catalogue unavailable'); }
+      const catalogue = await response.json();
+      if (!Array.isArray(catalogue.models)) throw Error('Expected a Codex model catalogue');
+      models = catalogue.models.filter(m => m?.visibility === 'list' && typeof m.slug === 'string' && m.slug)
+        .map(m => ({
+          id: m.slug, model: m.slug, displayName: m.display_name || m.slug,
+          defaultReasoningEffort: m.default_reasoning_level,
+          supportedReasoningEfforts: (m.supported_reasoning_levels ?? []).map(level => ({
+            reasoningEffort: level.effort, description: level.description,
+          })),
+        }));
+      expires = Date.now() + 60000;
+    } catch {
+      // Keep the last successful discovery during temporary upstream failures.
+      expires = Date.now() + 10000;
+    }
+    return models;
+  }
+  return () => {
+    if (Date.now() < expires) return Promise.resolve(models);
+    return pending ??= refresh().finally(() => { pending = undefined; });
+  };
+}
+
 /** User containers see only revocable gateway tokens, never the upstream provider credential. */
 export async function createProviderGateway({ settings, bindAddress = '127.0.0.1', socketPath }) {
   const tokens = new Map();

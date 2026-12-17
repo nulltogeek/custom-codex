@@ -463,6 +463,35 @@ class ChatRenderingTest {
             awaitDescription("Completed report, unread reply")
             onView(withContentDescription("Completed report, unread reply")).perform(click())
             awaitValue("window.lastSidebarAction", "open/inbox-only")
+            evaluate("""receiveWorkspaceState(JSON.stringify({...workspaceSnapshot,selected:{id:"long",title:"Long transcript"},
+                entries:Array.from({length:80}, (_,n) => ({id:"reply-"+n,type:"agentMessage",text:"Transcript reply "+n}))}))""")
+            waitForView(withText("Transcript reply 2"))
+            lateinit var transcript: ScrollView
+            val inside = IntArray(2)
+            var offset = 0
+            onView(withText("Transcript reply 2")).check { view, _ ->
+                transcript = generateSequence(view) { it.parent as? View }.filterIsInstance<ScrollView>().first()
+                transcript.scrollTo(0, 140)
+                offset = transcript.scrollY
+                transcript.getLocationOnScreen(inside)
+                inside[0] += drawerWidth / 6
+                inside[1] += transcript.height / 2
+            }
+            drag(inside, drawerWidth * 2 / 3, drawerWidth / 5, 20) {
+                SystemClock.sleep(80)
+                assertEquals("A mostly horizontal swipe must preserve the transcript offset", offset, transcript.scrollY)
+                drawer.check { view, _ -> assertEquals("The sidebar should follow the diagonal swipe",
+                    -drawerWidth / 3.0, screenX(view).toDouble(), 5.0) }
+            }
+            awaitDescription("Second project")
+            SystemClock.sleep(320)
+            onView(withContentDescription("Close navigation")).perform(click())
+            waitForDrawerToClose()
+            drag(inside, 8, -100, 20)
+            assertTrue("A vertical swipe must still scroll the chat", transcript.scrollY > offset)
+            scenario.onActivity { transcript.fling(2000) }
+            drag(inside, drawerWidth * 2 / 3, drawerWidth / 5, 20)
+            awaitDescription("Second project")
         }
     }
 
@@ -745,6 +774,7 @@ class ChatRenderingTest {
                 }
             androidx.test.espresso.Espresso.pressBack()
             onView(withContentDescription("Edit message")).perform(click())
+            waitForView(withContentDescription("Edited message"))
             onView(withContentDescription("Edited message")).check(matches(withText("Select a word here")))
             onView(withText("Cancel")).perform(click())
             for ((button, expected) in listOf("Copy message" to "Select a word here", "Copy command" to "git status", "Copy answer" to "Here is **your answer**.")) {
@@ -1057,6 +1087,7 @@ class ChatRenderingTest {
             onView(withContentDescription("Recent chats")).perform(click())
             recentChat.check(matches(isDisplayed()))
             settings.check(matches(isCompletelyDisplayed())).perform(click())
+            waitForDrawerToClose()
             onView(withText("New chat defaults")).check(matches(isDisplayed()))
             onView(withContentDescription("Model default, Server default")).perform(click())
             onView(withText("Default model")).check(matches(isDisplayed()))

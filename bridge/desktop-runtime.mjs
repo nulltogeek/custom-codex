@@ -279,7 +279,7 @@ export async function createDesktopRuntime({reader,tools,codexHome=path.join(hom
     switch(method){
       case 'initialize': return {userAgent:'Custom Codex Desktop companion'};
       case 'thread/list':return readHistory(params.archived===true,params.cursor??null,params.searchTerm??'');
-      case 'model/list':return readerCall('model/list',{});
+      case 'model/list':return readerCall('model/list',params);
       case 'thread/loaded/list':{
         await refreshRecent();
         return {data:[...recent].filter(([,row])=>row.status?.type==='active').map(([id])=>id)};

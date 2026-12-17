@@ -136,7 +136,7 @@ export default function WorkspaceDrawer({wide, enabled, open, desktopOpen, setOp
     shift:progress.interpolate({inputRange:[0,1], outputRange:[0,width]}),
     shade:progress.interpolate({inputRange:[0,1], outputRange:[0,0.18]}),
   }), [progress, width]);
-  return <View {...pan.panHandlers}
+  return <View {...pan.panHandlers} nativeID={Platform.OS === "android" && enabled ? "workspace-drawer" : undefined}
     onTouchStartCapture={e => {
       const touches = e.nativeEvent.touches;
       touchDown(touches[0]?.pageX, touches.length !== 1);
